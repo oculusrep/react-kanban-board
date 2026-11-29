@@ -1,0 +1,3 @@
+# Copy to .dev.vars for `npm run dev`. Never commit .dev.vars.
+# One-time code that lets the first person create the household admin login at /setup.
+HOUSEHOLD_SETUP_TOKEN=change-me-to-a-long-random-string
