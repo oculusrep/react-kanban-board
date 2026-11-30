@@ -12,3 +12,6 @@
 3. **Silent read failures.** Failed child loads rendered empty tabs; they now alert.
 
 Still true by design: switching a lease to a type that excludes a field (e.g. multi-tenant -> ground lease) clears that field on save.
+
+## Follow-up: unsaved-changes warning
+The Valvoline Douglasville "not saving" report turned out to be a lease form closed without clicking **Save Lease** — the form dropped the edits silently. Lease / sale / OM / availability forms now report unsaved edits to the slideout, which asks for confirmation before closing the panel, switching tabs, or reloading the page. The tab body is keyed by comp id so an open form never carries over to a different comp (previously a save there would have written to the newly opened comp).

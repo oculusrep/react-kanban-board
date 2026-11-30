@@ -298,6 +298,18 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
   const [notes, setNotes] = useState<CompNote[]>([]);
   const [avails, setAvails] = useState<CompAvailability[]>([]);
 
+  // Unsaved lease/sale/OM/availability form edits: warn before they are thrown away.
+  const [childDirty, setChildDirty] = useState(false);
+  const confirmDiscard = useCallback(() =>
+    !childDirty || confirm('You have unsaved changes in this form. Leave without saving?'), [childDirty]);
+  const guardedClose = useCallback(() => { if (confirmDiscard()) onClose(); }, [confirmDiscard, onClose]);
+  useEffect(() => {
+    if (!childDirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [childDirty]);
+
   const setField = useCallback((k: DraftKey, v: string) => setDraft((p) => ({ ...p, [k]: v })), []);
 
   useEffect(() => {
@@ -429,7 +441,7 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
         onSave={async () => { const ok = await saveComp(); if (ok) setHeaderEditing(false); }}
         onDelete={deleteComp}
         onSetReview={setReview}
-        onClose={onClose}
+        onClose={guardedClose}
       />
 
       {/* Unmapped comp: say so, and offer the pin drop (same flow as unplaced municipal projects). */}
@@ -477,7 +489,7 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
             ] as [Tab, string][]).map(([key, label]) => (
               <button
                 key={key}
-                onClick={() => setTab(key)}
+                onClick={() => { if (key !== tab && confirmDiscard()) setTab(key); }}
                 className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${
                   tab === key ? 'border-[#002147] text-[#002147]' : 'border-transparent text-gray-500 hover:text-gray-700'
                 }`}
@@ -485,7 +497,7 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5">
+          <div key={compId} className="flex-1 overflow-y-auto p-5">
             {tab === 'overview' && (
               <OverviewBody
                 draft={draft} setField={setField} propertyTypes={propertyTypes}
@@ -494,19 +506,23 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
             )}
             {tab === 'leases' && (
               <LeasesTab compId={compId} leases={leases} brands={brands} userId={userId}
-                reload={() => { loadChildren(compId); onSaved?.(compId); }} />
+                reload={() => { loadChildren(compId); onSaved?.(compId); }}
+                onDirtyChange={setChildDirty} />
             )}
             {tab === 'sales' && (
               <SalesTab compId={compId} sales={sales} leases={leases} buildingSqft={current?.building_sqft ?? null} userId={userId}
-                reload={() => { loadChildren(compId); onSaved?.(compId); }} />
+                reload={() => { loadChildren(compId); onSaved?.(compId); }}
+                onDirtyChange={setChildDirty} />
             )}
             {tab === 'om' && (
               <OmTab compId={compId} oms={oms} leases={leases} userId={userId}
-                reload={() => { loadChildren(compId); onSaved?.(compId); }} />
+                reload={() => { loadChildren(compId); onSaved?.(compId); }}
+                onDirtyChange={setChildDirty} />
             )}
             {tab === 'availability' && (
               <AvailabilityTab compId={compId} avails={avails} userId={userId}
-                reload={() => { loadChildren(compId); onSaved?.(compId); }} />
+                reload={() => { loadChildren(compId); onSaved?.(compId); }}
+                onDirtyChange={setChildDirty} />
             )}
             {tab === 'files' && (
               <FileManager entityType="comp_property" entityId={compId} />
@@ -789,6 +805,18 @@ const OverviewBody: React.FC<{
   );
 };
 
+// Tells the slideout whether a child form (lease/sale/OM/availability) has unsaved edits,
+// so closing the panel or switching tabs can warn instead of silently dropping them.
+const useReportDirty = (editing: string | null, f: unknown, onDirtyChange: (dirty: boolean) => void) => {
+  const snap = useRef<string | null>(null);
+  // Snapshot the form as it was when editing started (startNew/startEdit set f and editing together).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { snap.current = editing ? JSON.stringify(f) : null; }, [editing]);
+  const dirty = editing != null && snap.current != null && JSON.stringify(f) !== snap.current;
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+};
+
 // Child-record writes: surface the error (and RLS-blocked writes that affect 0 rows)
 // instead of closing the form as if the save worked.
 const checkWrite = (res: { data: unknown[] | null; error: { message: string } | null }, what: 'save' | 'delete'): boolean => {
@@ -814,10 +842,11 @@ const emptyLease = {
 };
 
 const LeasesTab: React.FC<{
-  compId: string; leases: LeaseComp[]; brands: LookupOption[]; userId: string | null; reload: () => void;
-}> = ({ compId, leases, brands, userId, reload }) => {
+  compId: string; leases: LeaseComp[]; brands: LookupOption[]; userId: string | null; reload: () => void; onDirtyChange: (dirty: boolean) => void;
+}> = ({ compId, leases, brands, userId, reload, onDirtyChange }) => {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
   const [f, setF] = useState({ ...emptyLease });
+  useReportDirty(editing, f, onDirtyChange);
 
   const startNew = () => { setF({ ...emptyLease }); setEditing('new'); };
   const startEdit = (l: LeaseComp) => {
@@ -1060,11 +1089,12 @@ const emptySale = {
 const leaseLabel = (l: LeaseComp) => [l.tenant_name || 'Unnamed tenant', l.suite].filter(Boolean).join(' · ');
 
 const SalesTab: React.FC<{
-  compId: string; sales: SaleComp[]; leases: LeaseComp[]; buildingSqft: number | null; userId: string | null; reload: () => void;
-}> = ({ compId, sales, leases, buildingSqft, userId, reload }) => {
+  compId: string; sales: SaleComp[]; leases: LeaseComp[]; buildingSqft: number | null; userId: string | null; reload: () => void; onDirtyChange: (dirty: boolean) => void;
+}> = ({ compId, sales, leases, buildingSqft, userId, reload, onDirtyChange }) => {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
   const [showMore, setShowMore] = useState(false);
   const [f, setF] = useState({ ...emptySale });
+  useReportDirty(editing, f, onDirtyChange);
   const setV = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
 
   // Single-lease property: that lease is the lease in place by default.
@@ -1208,10 +1238,11 @@ const AVAILABILITY_LABEL: Record<string, string> = Object.fromEntries(
 );
 
 const AvailabilityTab: React.FC<{
-  compId: string; avails: CompAvailability[]; userId: string | null; reload: () => void;
-}> = ({ compId, avails, userId, reload }) => {
+  compId: string; avails: CompAvailability[]; userId: string | null; reload: () => void; onDirtyChange: (dirty: boolean) => void;
+}> = ({ compId, avails, userId, reload, onDirtyChange }) => {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
   const [f, setF] = useState({ ...emptyAvail });
+  useReportDirty(editing, f, onDirtyChange);
   const setV = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
 
   const startNew = () => {
@@ -1341,11 +1372,12 @@ const emptyOm = {
 };
 
 const OmTab: React.FC<{
-  compId: string; oms: OperatingMemorandum[]; leases: LeaseComp[]; userId: string | null; reload: () => void;
-}> = ({ compId, oms, leases, userId, reload }) => {
+  compId: string; oms: OperatingMemorandum[]; leases: LeaseComp[]; userId: string | null; reload: () => void; onDirtyChange: (dirty: boolean) => void;
+}> = ({ compId, oms, leases, userId, reload, onDirtyChange }) => {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
   const [historyOpen, setHistoryOpen] = useState<string | null>(null);
   const [f, setF] = useState({ ...emptyOm });
+  useReportDirty(editing, f, onDirtyChange);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<any>) => setF((p) => ({ ...p, [k]: e.target.value }));
 
   const startNew = () => { setF({ ...emptyOm, lease_comp_id: leases.length === 1 ? leases[0].id : '' }); setEditing('new'); };
