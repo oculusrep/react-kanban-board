@@ -1,6 +1,6 @@
 # Quick Note (personal quick-capture list)
 
-**Update (2026-11-30): 7-day auto-expiry removed.** Branch `claude/quick-notes-remove-expiry-mmtl5e`, migration `supabase/migrations/20261130075430_quick_note_remove_expiry.sql` (applied to prod + recorded in `schema_migrations` 2026-11-30 via the Management API query endpoint — psql could not resolve the pooler host from the cloud container). Notes never disappear on their own; a note leaves the list only when the user clears it (soft delete, undoable for 5s). Notes ≥14 days old render faded with an age label. All 112 rows that existed at the time were already past `expires_at` (hidden, never deleted); they reappear once this ships — 51 open, 61 done.
+**Update (2026-11-30): 7-day auto-expiry removed.** Branch `claude/quick-notes-remove-expiry-mmtl5e`, migration `supabase/migrations/20261130075430_quick_note_remove_expiry.sql` (applied to prod + recorded in `schema_migrations` 2026-11-30 via the Management API query endpoint — psql could not resolve the pooler host from the cloud container). Notes never disappear on their own; a note leaves the list only when the user clears it (soft delete, undoable for 5s). Notes ≥14 days old render faded with an age label. The deprecated `expires_at` column was dropped the same day once the new client was live (`20261130084248_quick_note_drop_expires_at.sql`, applied + recorded). All 112 rows that existed at the time were already past `expires_at` (hidden, never deleted); they reappear once this ships — 51 open, 61 done.
 
 **Status (2026-09-17):** shipped to prod — `e939215d` (initial), `de4c89ff` (content-sized panel + launcher badge). Branch `feature/quick-note`, worktree `../react-kanban-board-quick-note`. Typechecks and builds; **not yet exercised in a real browser session** — the first person to use it should confirm drag, Alt+Q, and the badge.
 
@@ -28,7 +28,6 @@ Table `public.quick_note` — migration `supabase/migrations/20260917083811_quic
 | `sort_order` | double precision, ascending = display order. New rows go above the current top; drag writes the midpoint of the new neighbours |
 | `done` | bool |
 | `archived_at` | NULL = visible; set by a manual clear (soft delete). Partial index `(user_id, sort_order) WHERE archived_at IS NULL` |
-| `expires_at` | **deprecated**, nullable, no longer maintained (trigger + function dropped 2026-11-30). Kept only so the pre-change client doesn't error between migration and deploy; drop in a follow-up |
 
 Grants: `authenticated` only (anon revoked 2026-11-30 — the original migration never revoked the database defaults). RLS: select/insert/update/delete all require `user_id = auth.uid()`. Verified by impersonating two users: the second sees 0 rows, updates hit 0 rows, and inserting with the first user's `user_id` is rejected.
 
