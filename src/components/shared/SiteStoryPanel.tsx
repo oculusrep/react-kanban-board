@@ -414,9 +414,12 @@ export default function SiteStoryPanel({ siteSubmitId, refreshTrigger = 0, canRu
   const handleDeepPass = async () => {
     if (!openThreadId) return;
     const ok = window.confirm(
-      'Run the deep pass? It fills school data gaps, researches the story carriers (up to 35 web searches in total), ' +
-        "writes Why Here / Supporting points / What's working against us, and saves schools.csv and employers.csv to " +
-        "this site submit's Dropbox folder. It runs in the background and takes several minutes.",
+      // Section names: the active deep_pass prompt (v13). Search ceilings: FILL_SEARCH_BUDGET (15) +
+      // DEEP_PASS_SEARCH_BUDGET (36) in supabase/functions/_shared/site-research/deep-pass.ts.
+      'Run the deep pass? It fills school data gaps, researches the story carriers (up to 51 web searches in total), ' +
+        'writes Verdict / Headline / Why Here / Objections / Generator Callouts / Slide Guidance / Backup, and saves ' +
+        'schools.csv, employers.csv, competitors.csv, generators.csv, pipeline.csv and one KML per nearby municipality ' +
+        "to this site submit's Dropbox folder. It runs in the background and takes several minutes.",
     );
     if (!ok) return;
     setError(null);
