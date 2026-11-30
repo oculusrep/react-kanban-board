@@ -343,6 +343,9 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
       supabase.from('comp_note').select('*').eq('comp_property_id', id).order('created_at', { ascending: false }),
       supabase.from('comp_availability').select('*').eq('comp_property_id', id).order('as_of_date', { ascending: false, nullsFirst: false }),
     ]);
+    const failed = [['leases', l], ['sales', s], ['OMs', o], ['notes', n], ['availability', a]]
+      .filter(([, r]: any) => r.error).map(([k, r]: any) => `${k}: ${r.error.message}`);
+    if (failed.length) alert(`Failed to load comp records — ${failed.join('; ')}`);
     setLeases((l.data as LeaseComp[]) || []);
     setSales((s.data as SaleComp[]) || []);
     setOms((o.data as OperatingMemorandum[]) || []);
@@ -786,6 +789,17 @@ const OverviewBody: React.FC<{
   );
 };
 
+// Child-record writes: surface the error (and RLS-blocked writes that affect 0 rows)
+// instead of closing the form as if the save worked.
+const checkWrite = (res: { data: unknown[] | null; error: { message: string } | null }, what: 'save' | 'delete'): boolean => {
+  if (res.error) { alert(`Failed to ${what}: ${res.error.message}`); return false; }
+  if (!res.data || res.data.length === 0) {
+    alert(`Failed to ${what}: no record was changed (you may not have permission to edit comps).`);
+    return false;
+  }
+  return true;
+};
+
 // ===========================================================================
 // LEASES TAB
 // ===========================================================================
@@ -826,7 +840,8 @@ const LeasesTab: React.FC<{
   // Conditional entry fields for the selected lease type (Ground Lease / BTS / Multi-Tenant).
   const type = (f.lease_type || '') as LeaseType | '';
   const typeFields: LeaseField[] = type && LEASE_TYPE_FIELDS[type] ? LEASE_TYPE_FIELDS[type] : [];
-  const has = (x: LeaseField) => typeFields.includes(x);
+  // No lease type chosen yet: show (and save) every field rather than hiding them all.
+  const has = (x: LeaseField) => !type || typeFields.includes(x);
 
   // string / number binders for the property-styled controls
   const setV = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
@@ -877,15 +892,17 @@ const LeasesTab: React.FC<{
       const { annual_base_rent: _drop, ...rest } = orig.field_basis;
       payload.field_basis = rest;
     }
-    if (editing === 'new') { payload.created_by_id = userId; await supabase.from('lease_comp').insert(payload); }
-    else { payload.updated_by_id = userId; await supabase.from('lease_comp').update(payload).eq('id', editing); }
+    const ok = editing === 'new'
+      ? checkWrite(await supabase.from('lease_comp').insert({ ...payload, created_by_id: userId }).select('id'), 'save')
+      : checkWrite(await supabase.from('lease_comp').update({ ...payload, updated_by_id: userId }).eq('id', editing).select('id'), 'save');
+    if (!ok) return;
     setEditing(null);
     reload();
   };
 
   const del = async (id: string) => {
     if (!confirm('Delete this lease comp?')) return;
-    await supabase.from('lease_comp').delete().eq('id', id);
+    if (!checkWrite(await supabase.from('lease_comp').delete().eq('id', id).select('id'), 'delete')) return;
     reload();
   };
 
@@ -1078,14 +1095,16 @@ const SalesTab: React.FC<{
       occupancy_at_sale: num(f.occupancy_at_sale), lease_comp_id: f.lease_comp_id || null, notes: str(f.notes),
       source_type: f.source_type, confidence: f.confidence,
     };
-    if (editing === 'new') { payload.created_by_id = userId; await supabase.from('sale_comp').insert(payload); }
-    else { payload.updated_by_id = userId; await supabase.from('sale_comp').update(payload).eq('id', editing); }
+    const ok = editing === 'new'
+      ? checkWrite(await supabase.from('sale_comp').insert({ ...payload, created_by_id: userId }).select('id'), 'save')
+      : checkWrite(await supabase.from('sale_comp').update({ ...payload, updated_by_id: userId }).eq('id', editing).select('id'), 'save');
+    if (!ok) return;
     setEditing(null);
     reload();
   };
   const del = async (id: string) => {
     if (!confirm('Delete this sale comp?')) return;
-    await supabase.from('sale_comp').delete().eq('id', id);
+    if (!checkWrite(await supabase.from('sale_comp').delete().eq('id', id).select('id'), 'delete')) return;
     reload();
   };
 
@@ -1216,7 +1235,8 @@ const AvailabilityTab: React.FC<{
 
   const askingType = (f.asking_type || '') as AskingType | '';
   const askingFields: AskingField[] = askingType && ASKING_TYPE_FIELDS[askingType] ? ASKING_TYPE_FIELDS[askingType] : [];
-  const showAsk = (k: AskingField) => askingFields.includes(k);
+  // No asking type chosen yet: show (and save) every asking field rather than hiding them all.
+  const showAsk = (k: AskingField) => !askingType || askingFields.includes(k);
 
   const save = async () => {
     const payload: any = {
@@ -1231,14 +1251,16 @@ const AvailabilityTab: React.FC<{
       asking_annual_rent: showAsk('asking_annual_rent') ? num(f.asking_annual_rent) : null,
       notes: str(f.notes), source_type: f.source_type, confidence: f.confidence,
     };
-    if (editing === 'new') { payload.created_by_id = userId; await supabase.from('comp_availability').insert(payload); }
-    else { payload.updated_by_id = userId; await supabase.from('comp_availability').update(payload).eq('id', editing); }
+    const ok = editing === 'new'
+      ? checkWrite(await supabase.from('comp_availability').insert({ ...payload, created_by_id: userId }).select('id'), 'save')
+      : checkWrite(await supabase.from('comp_availability').update({ ...payload, updated_by_id: userId }).eq('id', editing).select('id'), 'save');
+    if (!ok) return;
     setEditing(null);
     reload();
   };
   const del = async (id: string) => {
     if (!confirm('Delete this asking record?')) return;
-    await supabase.from('comp_availability').delete().eq('id', id);
+    if (!checkWrite(await supabase.from('comp_availability').delete().eq('id', id).select('id'), 'delete')) return;
     reload();
   };
 
@@ -1346,14 +1368,16 @@ const OmTab: React.FC<{
       source_url: str(f.source_url), lease_comp_id: f.lease_comp_id || null,
       source_type: f.source_type, confidence: f.confidence,
     };
-    if (editing === 'new') { payload.created_by_id = userId; await supabase.from('operating_memorandum').insert(payload); }
-    else { payload.updated_by_id = userId; await supabase.from('operating_memorandum').update(payload).eq('id', editing); }
+    const ok = editing === 'new'
+      ? checkWrite(await supabase.from('operating_memorandum').insert({ ...payload, created_by_id: userId }).select('id'), 'save')
+      : checkWrite(await supabase.from('operating_memorandum').update({ ...payload, updated_by_id: userId }).eq('id', editing).select('id'), 'save');
+    if (!ok) return;
     setEditing(null);
     reload();
   };
   const del = async (id: string) => {
     if (!confirm('Delete this OM?')) return;
-    await supabase.from('operating_memorandum').delete().eq('id', id);
+    if (!checkWrite(await supabase.from('operating_memorandum').delete().eq('id', id).select('id'), 'delete')) return;
     reload();
   };
 
@@ -1440,12 +1464,12 @@ const NotesTab: React.FC<{
   const [body, setBody] = useState('');
   const add = async () => {
     if (!body.trim()) return;
-    await supabase.from('comp_note').insert({ comp_property_id: compId, body: body.trim(), created_by_id: userId });
+    if (!checkWrite(await supabase.from('comp_note').insert({ comp_property_id: compId, body: body.trim(), created_by_id: userId }).select('id'), 'save')) return;
     setBody('');
     reload();
   };
   const del = async (id: string) => {
-    await supabase.from('comp_note').delete().eq('id', id);
+    if (!checkWrite(await supabase.from('comp_note').delete().eq('id', id).select('id'), 'delete')) return;
     reload();
   };
   return (
