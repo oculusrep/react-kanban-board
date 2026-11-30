@@ -12,7 +12,7 @@ running the pipeline. **No write tools, no model calls, no folder or mapping cre
 | tool | args | what it returns | built on |
 |---|---|---|---|
 | `find_site_submit` | `query`, `limit` (≤25) | site_submit_id, name, client, address, has_site_story, has_completed_deep_pass — searches site name, property address and city, Starbucks family only | direct queries |
-| `get_site_story` | `site_submit_id` | latest thread: archetype, story carriers, first-pass report (seq 0), deep-pass report + its exports, brief, follow-up turns, active run, spend | `research_thread*` tables |
+| `get_site_story` | `site_submit_id` | `site_story`: the deep-pass report (+ exports) when one exists, else the first-pass report (`site_story.source` says which); the first pass alongside when the story is the deep pass; archetype, story carriers, brief, follow-up turns, active run, spend | `research_thread*` tables |
 | `get_site_submit` | `site_submit_id` | the `pinned_context` snapshot a new thread would freeze now | `loadSiteSnapshot` |
 | `get_nearby_municipal_projects` | `site_submit_id`, `radius_miles`, `min_units` | approved + pending (unreviewed) projects, complete counts | `executeTool('query_municipal_projects')` |
 | `get_housing_pipeline` | `site_submit_id` | phase × catchment matrix, coverage verdict | `executeTool('query_housing_pipeline')` |
@@ -27,10 +27,11 @@ the same snapshot the worker freezes, and the account-family gate needs the site
 
 ### Choices worth knowing
 
-- **Deep-pass report source.** `get_site_story` returns the *latest thread*, but the deep-pass report is
-  the newest completed deep pass on *any* thread of the site (the generators-slide rule), flagged
-  `from_an_older_thread` with a note when it isn't the latest thread. Otherwise starting a new first
-  pass would hide an existing deep-pass record.
+- **Which report is the story.** `site_story` is the newest completed deep pass on *any* thread of the
+  site (the generators-slide rule). With no deep pass it is the first pass — the newest thread's, or an
+  older thread's when the newest has none yet. The first pass is never dropped: when the story is the
+  deep pass it is returned as `first_pass_report`; when the story is the first pass, that field says so
+  instead of repeating it. Notes say when the reports come from different threads.
 - **Dropbox is read, never resolved.** `read_site_dropbox_files` reads `dropbox_mapping` only. No
   mapping → `status: "no folder"`; mapping but no folder in Dropbox → `status: "folder missing"`.
   It never calls `resolveSiteSubmitFolder` (which creates both).

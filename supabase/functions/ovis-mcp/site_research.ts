@@ -224,10 +224,11 @@ export const SITE_RESEARCH_TOOLS = [
   {
     name: 'get_site_story',
     description:
-      "The latest Site Story thread for a site submit: archetype call (primary, secondary, story carriers), the " +
-      'first-pass report, the deep-pass report (VERDICT / HEADLINE / WHY HERE / OBJECTIONS / GENERATOR CALLOUTS / ' +
-      'SLIDE GUIDANCE / BACKUP) with the files it exported, the brief, and the follow-up turns. Long texts are ' +
-      'truncated and marked.' + GATE_NOTE,
+      "The Site Story for a site submit. site_story is the deep-pass report (VERDICT / HEADLINE / WHY HERE / " +
+      'OBJECTIONS / GENERATOR CALLOUTS / SLIDE GUIDANCE / BACKUP, with the files it exported) when a deep pass exists, ' +
+      'otherwise the first-pass report — check site_story.source. Also: the archetype call (primary, secondary, story ' +
+      'carriers), the first-pass report when site_story is the deep pass, the brief, and the latest thread\'s ' +
+      'follow-up turns. Long texts are truncated and marked.' + GATE_NOTE,
     inputSchema: { type: 'object', properties: { ...SITE_ID }, required: ['site_submit_id'] },
   },
   {
@@ -447,14 +448,25 @@ const getSiteStory: Impl = async (args, ctx) => {
     error: string | null; cost_usd: number | null; exports: { status?: string; files?: unknown[]; error?: string } | null;
   }>;
 
-  const first = messages.find((m) => m.seq === 0 && m.role === 'assistant') ?? null;
   const deepSeqs = new Set(runList.filter((r) => r.kind === 'deep_pass' && r.state === 'complete').map((r) => r.target_seq));
+  const threadIds = all.map((t) => t.id as string);
 
-  // The deep-pass report: the newest completed deep pass on ANY thread of this site (the rule the
-  // generators slide uses). A newer first pass started after a deep pass must not hide that record.
+  // The first pass: the newest thread's report (seq 0), else the newest one any older thread has —
+  // a failed or still-running first pass on a new thread must not hide an earlier finished one.
+  const { data: firsts, error: fErr } = await ctx.service.from('research_thread_message')
+    .select('thread_id, content, model, created_at')
+    .in('thread_id', threadIds).eq('seq', 0).eq('role', 'assistant');
+  if (fErr) throw new Error(`first pass lookup failed: ${fErr.message}`);
+  const firstByThread = new Map(((firsts ?? []) as Array<{ thread_id: string; content: string; model: string | null; created_at: string }>)
+    .map((f) => [f.thread_id, f]));
+  const firstThreadId = threadIds.find((id) => firstByThread.has(id)) ?? null; // threadIds is newest first
+  const first = firstThreadId ? firstByThread.get(firstThreadId)! : null;
+  const firstThread = firstThreadId ? all.find((t) => t.id === firstThreadId)! : null;
+
+  // The deep pass: the newest completed one on ANY thread of this site (the rule the generators slide uses).
   const { data: dpRuns, error: dErr } = await ctx.service.from('research_thread_run')
     .select('id, thread_id, target_seq, finished_at, exports:phase_state->exports')
-    .in('thread_id', all.map((t) => t.id)).eq('kind', 'deep_pass').eq('state', 'complete')
+    .in('thread_id', threadIds).eq('kind', 'deep_pass').eq('state', 'complete')
     .order('finished_at', { ascending: false }).limit(1);
   if (dErr) throw new Error(`deep pass lookup failed: ${dErr.message}`);
   const latestDeep = ((dpRuns ?? []) as Array<{
@@ -467,7 +479,14 @@ const getSiteStory: Impl = async (args, ctx) => {
     if (dmErr) throw new Error(`deep pass message lookup failed: ${dmErr.message}`);
     deepMsg = dm as { content: string; created_at: string } | null;
   }
-  const deepFromOtherThread = !!latestDeep && latestDeep.thread_id !== thread.id;
+
+  // THE site story: the deep pass when there is one, otherwise whatever first pass there is.
+  const storySource: 'deep_pass' | 'first_pass' | null = deepMsg ? 'deep_pass' : first ? 'first_pass' : null;
+  // Archetype columns come from the thread the story was written on (they are set by its first pass).
+  const storyThread = storySource === 'deep_pass'
+    ? all.find((t) => t.id === latestDeep!.thread_id)!
+    : firstThread ?? thread;
+  const archetypeThread = storyThread.archetype_primary ? storyThread : all.find((t) => t.archetype_primary) ?? storyThread;
 
   const followUps = messages.filter((m) => m.seq !== 0 && !deepSeqs.has(m.seq));
   const shownTurns = followUps.slice(-CAPS.maxTurns);
@@ -477,29 +496,41 @@ const getSiteStory: Impl = async (args, ctx) => {
   return {
     site_submit_id: snap.siteSubmitId,
     site_submit_name: snap.siteSubmitName,
-    has_site_story: true,
+    has_site_story: storySource !== null,
     thread: {
       thread_id: thread.id, created_at: thread.created_at, state: thread.state,
       other_threads_on_this_site: all.length - 1,
     },
-    archetype_primary: thread.archetype_primary ?? null,
-    archetype_secondary: thread.archetype_secondary ?? null,
-    story_carriers: thread.story_carriers ?? [],
-    first_pass_report: first
-      ? { written_at: first.created_at, model: first.model, ...capText(first.content, CAPS.reportChars, 'the first-pass report')! }
-      : null,
-    deep_pass_report: deepMsg
+    archetype_primary: archetypeThread.archetype_primary ?? null,
+    archetype_secondary: archetypeThread.archetype_secondary ?? null,
+    story_carriers: archetypeThread.story_carriers ?? [],
+    site_story: storySource === 'deep_pass'
       ? {
-          written_at: deepMsg.created_at,
-          run_id: latestDeep!.id,
+          source: 'deep_pass',
           thread_id: latestDeep!.thread_id,
-          from_an_older_thread: deepFromOtherThread,
-          sections: splitRecordSections(deepMsg.content).map((s) => s.heading),
+          run_id: latestDeep!.id,
+          written_at: deepMsg!.created_at,
+          sections: splitRecordSections(deepMsg!.content).map((s) => s.heading),
           expected_sections: RECORD_SECTIONS,
           exports: latestDeep!.exports ?? null,
-          ...capText(deepMsg.content, CAPS.reportChars, 'the deep-pass report')!,
+          ...capText(deepMsg!.content, CAPS.reportChars, 'the deep-pass report')!,
+        }
+      : storySource === 'first_pass'
+      ? {
+          source: 'first_pass',
+          thread_id: firstThreadId,
+          written_at: first!.created_at,
+          model: first!.model,
+          ...capText(first!.content, CAPS.reportChars, 'the first-pass report')!,
         }
       : null,
+    // The first pass is always returned. When site_story IS the first pass it is not repeated here.
+    first_pass_report: storySource === 'deep_pass' && first
+      ? {
+          thread_id: firstThreadId, written_at: first.created_at, model: first.model,
+          ...capText(first.content, CAPS.reportChars, 'the first-pass report')!,
+        }
+      : storySource === 'first_pass' ? 'Same as site_story (no deep pass has been run on this site).' : null,
     brief: thread.brief_text
       ? { generated_at: thread.brief_generated_at, ...capText(thread.brief_text as string, CAPS.briefChars, 'the brief')! }
       : null,
@@ -512,11 +543,17 @@ const getSiteStory: Impl = async (args, ctx) => {
     run_in_progress: active ? { run_id: active.id, kind: active.kind, state: active.state, since: active.created_at } : null,
     model_spend_usd_on_this_thread: Math.round(totalCost * 100) / 100,
     notes: [
-      !first ? 'The first-pass report has not been written on this thread (its run may have failed or still be running).' : null,
-      !deepMsg ? 'No completed deep pass on any thread of this site, so there is no deep-pass report and no exports.' : null,
-      deepFromOtherThread
-        ? `The latest thread has no completed deep pass; deep_pass_report is from older thread ${latestDeep!.thread_id}, ` +
-          'whose first pass may differ from first_pass_report above.'
+      storySource === 'first_pass'
+        ? 'No deep pass has been run on this site, so site_story is the first-pass report: the archetype call and category scan, without the deep-pass sections or exports.'
+        : null,
+      storySource === null
+        ? 'A thread exists but no report has been written yet (its first pass failed or is still running).'
+        : null,
+      firstThreadId && firstThreadId !== thread.id
+        ? `The newest thread has no first-pass report yet; the first pass shown is from older thread ${firstThreadId}.`
+        : null,
+      storySource === 'deep_pass' && firstThreadId && firstThreadId !== latestDeep!.thread_id
+        ? `The deep pass ran on thread ${latestDeep!.thread_id}; first_pass_report is the newer first pass from thread ${firstThreadId}.`
         : null,
     ].filter(Boolean),
   };
