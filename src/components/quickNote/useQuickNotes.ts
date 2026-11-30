@@ -2,8 +2,9 @@ import { useCallback, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 
 // Personal quick-capture list. RLS scopes every query to auth.uid(), so no
-// user filter is needed client-side. Rows past expires_at are hidden here but
-// never deleted (see supabase/migrations/20260917083811_quick_note.sql).
+// user filter is needed client-side. Notes never expire; the only way a note
+// leaves the list is a manual clear, which soft-deletes it via archived_at
+// (see supabase/migrations/20261130075430_quick_note_remove_expiry.sql).
 
 export interface QuickNote {
   id: string;
@@ -12,13 +13,13 @@ export interface QuickNote {
   sort_order: number;
   done: boolean;
   created_at: string;
-  expires_at: string;
+  archived_at: string | null;
   deal: { deal_name: string | null } | null;
   /** True while an optimistic insert is in flight. */
   pending?: boolean;
 }
 
-const SELECT = 'id, text, deal_id, sort_order, done, created_at, expires_at, deal:deal_id(deal_name)';
+const SELECT = 'id, text, deal_id, sort_order, done, created_at, archived_at, deal:deal_id(deal_name)';
 
 const bySortOrder = (a: QuickNote, b: QuickNote) => a.sort_order - b.sort_order;
 
@@ -29,6 +30,10 @@ export function useQuickNotes() {
   // Mirror of `notes` so rapid back-to-back submits each compute a sort_order
   // above the previous one without waiting for a re-render.
   const notesRef = useRef<QuickNote[]>([]);
+  // Clears whose archived_at write is still in flight, by note id. refetch
+  // skips these (so a refresh can't resurrect a just-cleared row) and undo
+  // waits on them (so the restore can't land before the archive).
+  const clearingRef = useRef(new Map<string, Promise<boolean>>());
 
   const commit = useCallback((next: QuickNote[]) => {
     notesRef.current = next;
@@ -40,7 +45,7 @@ export function useQuickNotes() {
     const { data, error: err } = await supabase
       .from('quick_note')
       .select(SELECT)
-      .gt('expires_at', new Date().toISOString())
+      .is('archived_at', null)
       .order('sort_order', { ascending: true });
     setLoading(false);
     if (err) {
@@ -50,7 +55,8 @@ export function useQuickNotes() {
     setError(null);
     // Keep any optimistic rows that haven't landed yet.
     const pending = notesRef.current.filter((n) => n.pending);
-    commit([...pending, ...((data ?? []) as unknown as QuickNote[])].sort(bySortOrder));
+    const fetched = ((data ?? []) as unknown as QuickNote[]).filter((n) => !clearingRef.current.has(n.id));
+    commit([...pending, ...fetched].sort(bySortOrder));
   }, [commit]);
 
   const addNote = useCallback(
@@ -69,7 +75,7 @@ export function useQuickNotes() {
         sort_order: sortOrder,
         done: false,
         created_at: now.toISOString(),
-        expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        archived_at: null,
         deal: dealId ? { deal_name: dealName } : null,
         pending: true,
       };
@@ -103,6 +109,57 @@ export function useQuickNotes() {
         setError(err.message);
         commit(notesRef.current.map((n) => (n.id === id ? { ...n, done: !done } : n)));
       }
+    },
+    [commit],
+  );
+
+  /**
+   * Clear (soft-delete) a note: optimistic removal, then archived_at = now().
+   * Returns true when the server write succeeded, so the caller can offer undo.
+   */
+  const clearNote = useCallback(
+    async (id: string): Promise<boolean> => {
+      const note = notesRef.current.find((n) => n.id === id);
+      if (!note || note.pending) return false;
+      const archivedAt = new Date().toISOString();
+      commit(notesRef.current.filter((n) => n.id !== id));
+      const write = (async () => {
+        const { error: err } = await supabase.from('quick_note').update({ archived_at: archivedAt }).eq('id', id);
+        if (err) {
+          setError(err.message);
+          if (!notesRef.current.some((n) => n.id === id)) commit([...notesRef.current, note].sort(bySortOrder));
+          return false;
+        }
+        setError(null);
+        return true;
+      })();
+      clearingRef.current.set(id, write);
+      try {
+        return await write;
+      } finally {
+        clearingRef.current.delete(id);
+      }
+    },
+    [commit],
+  );
+
+  /** Undo a clear: put the note back where it was (its sort_order is unchanged). */
+  const restoreNote = useCallback(
+    async (note: QuickNote) => {
+      if (notesRef.current.some((n) => n.id === note.id)) return;
+      const restored = { ...note, archived_at: null };
+      commit([...notesRef.current, restored].sort(bySortOrder));
+      // If the clear is still in flight, let it land first; if it failed, the
+      // note was never archived and there's nothing to undo server-side.
+      const inFlight = clearingRef.current.get(note.id);
+      if (inFlight && !(await inFlight)) return;
+      const { error: err } = await supabase.from('quick_note').update({ archived_at: null }).eq('id', note.id);
+      if (err) {
+        setError(err.message);
+        commit(notesRef.current.filter((n) => n.id !== note.id));
+        return;
+      }
+      setError(null);
     },
     [commit],
   );
@@ -145,5 +202,5 @@ export function useQuickNotes() {
     [commit],
   );
 
-  return { notes, loading, error, refetch, addNote, toggleDone, reorder };
+  return { notes, loading, error, refetch, addNote, toggleDone, clearNote, restoreNote, reorder };
 }

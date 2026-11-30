@@ -135,6 +135,51 @@ const DoneCheckbox: React.FC<{ note: QuickNote; onToggle: (id: string) => void }
   </button>
 );
 
+// Notes never expire. Past this age they render faded with an age label, as a
+// nudge to clear or act on them — still fully usable (hover/focus restores
+// full opacity; drag, done and clear all work the same).
+const STALE_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function ageInDays(note: QuickNote, now: number): number {
+  return Math.floor((now - new Date(note.created_at).getTime()) / DAY_MS);
+}
+
+const STALE_CLASS = 'opacity-50 hover:opacity-100 focus-within:opacity-100 transition-opacity';
+
+// One-tap clear (soft delete, undoable from the toast). A <button>, so dnd
+// never starts a drag from it — same reason the done checkbox is one.
+const RowActions: React.FC<{ note: QuickNote; ageDays: number; onClear: (note: QuickNote) => void }> = ({
+  note,
+  ageDays,
+  onClear,
+}) => (
+  <div className="flex flex-shrink-0 items-center gap-1">
+    {ageDays >= STALE_DAYS && (
+      <span
+        className="text-[10px] font-medium leading-none tabular-nums"
+        style={{ color: COLORS.steel }}
+        title={`Captured ${ageDays} days ago`}
+      >
+        {ageDays}d
+      </span>
+    )}
+    <button
+      type="button"
+      onClick={() => onClear(note)}
+      disabled={!!note.pending}
+      className="rounded p-0.5 hover:bg-slate-100 focus:outline-none focus:ring-2"
+      style={{ color: COLORS.slate }}
+      aria-label="Clear note"
+      title="Clear note"
+    >
+      <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+      </svg>
+    </button>
+  </div>
+);
+
 const NoteBody: React.FC<{ note: QuickNote }> = ({ note }) => (
   <div className="min-w-0 flex-1">
     <p
@@ -154,43 +199,62 @@ const NoteBody: React.FC<{ note: QuickNote }> = ({ note }) => (
   </div>
 );
 
-const NoteRow: React.FC<{ note: QuickNote; index: number; onToggle: (id: string) => void }> = ({
-  note,
-  index,
-  onToggle,
-}) => (
-  <Draggable draggableId={note.id} index={index} isDragDisabled={!!note.pending}>
-    {(provided, snapshot) => (
-      <li
-        ref={provided.innerRef}
-        {...provided.draggableProps}
-        {...provided.dragHandleProps}
-        className="flex items-start gap-2 rounded-md px-2 py-2 cursor-grab select-none"
-        style={{
-          ...provided.draggableProps.style,
-          backgroundColor: COLORS.white,
-          border: `1px solid ${snapshot.isDragging ? COLORS.steel : '#E2E8F0'}`,
-          boxShadow: snapshot.isDragging ? '0 4px 12px rgba(0,33,71,0.15)' : undefined,
-          opacity: note.pending ? 0.6 : 1,
-        }}
-        title="Drag to reorder"
-      >
-        <DoneCheckbox note={note} onToggle={onToggle} />
-        <NoteBody note={note} />
-      </li>
-    )}
-  </Draggable>
-);
+interface RowProps {
+  note: QuickNote;
+  now: number;
+  onToggle: (id: string) => void;
+  onClear: (note: QuickNote) => void;
+}
 
-const CompletedRow: React.FC<{ note: QuickNote; onToggle: (id: string) => void }> = ({ note, onToggle }) => (
-  <li
-    className="flex items-start gap-2 rounded-md px-2 py-2"
-    style={{ backgroundColor: COLORS.white, border: '1px solid #E2E8F0' }}
-  >
-    <DoneCheckbox note={note} onToggle={onToggle} />
-    <NoteBody note={note} />
-  </li>
-);
+const NoteRow: React.FC<RowProps & { index: number }> = ({ note, index, now, onToggle, onClear }) => {
+  const ageDays = ageInDays(note, now);
+  const stale = ageDays >= STALE_DAYS && !note.pending;
+  return (
+    <Draggable draggableId={note.id} index={index} isDragDisabled={!!note.pending}>
+      {(provided, snapshot) => (
+        <li
+          ref={provided.innerRef}
+          {...provided.draggableProps}
+          {...provided.dragHandleProps}
+          className={`flex items-start gap-2 rounded-md px-2 py-2 cursor-grab select-none ${
+            stale && !snapshot.isDragging ? STALE_CLASS : ''
+          }`}
+          style={{
+            ...provided.draggableProps.style,
+            backgroundColor: COLORS.white,
+            border: `1px solid ${snapshot.isDragging ? COLORS.steel : '#E2E8F0'}`,
+            boxShadow: snapshot.isDragging ? '0 4px 12px rgba(0,33,71,0.15)' : undefined,
+            // Inline opacity would override the stale class, so only set it for pending rows.
+            ...(note.pending ? { opacity: 0.6 } : {}),
+          }}
+          title="Drag to reorder"
+        >
+          <DoneCheckbox note={note} onToggle={onToggle} />
+          <NoteBody note={note} />
+          <RowActions note={note} ageDays={ageDays} onClear={onClear} />
+        </li>
+      )}
+    </Draggable>
+  );
+};
+
+const CompletedRow: React.FC<RowProps> = ({ note, now, onToggle, onClear }) => {
+  const ageDays = ageInDays(note, now);
+  return (
+    <li
+      className={`flex items-start gap-2 rounded-md px-2 py-2 ${ageDays >= STALE_DAYS ? STALE_CLASS : ''}`}
+      style={{ backgroundColor: COLORS.white, border: '1px solid #E2E8F0' }}
+    >
+      <DoneCheckbox note={note} onToggle={onToggle} />
+      <NoteBody note={note} />
+      <RowActions note={note} ageDays={ageDays} onClear={onClear} />
+    </li>
+  );
+};
+
+const UNDO_MS = 5000;
+// Above the panel and the map slideout band, in the always-on-top toast tier.
+const Z_TOAST = 10011;
 
 const COMPLETE_COLLAPSED_KEY = 'quickNote.completeCollapsed';
 
@@ -207,7 +271,35 @@ export const QuickNoteLauncher: React.FC = () => {
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const dealCtx = useCurrentDealContext();
-  const { notes, loading, error, refetch, addNote, toggleDone, reorder } = useQuickNotes();
+  const { notes, loading, error, refetch, addNote, toggleDone, clearNote, restoreNote, reorder } = useQuickNotes();
+
+  // Undo toast for the most recent clear. A second clear replaces it (the
+  // first one simply stays cleared).
+  const [undo, setUndo] = useState<QuickNote | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  const dismissUndo = useCallback(() => {
+    window.clearTimeout(undoTimer.current);
+    setUndo(null);
+  }, []);
+  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
+
+  const handleClear = useCallback(
+    async (note: QuickNote) => {
+      window.clearTimeout(undoTimer.current);
+      setUndo(note);
+      undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_MS);
+      const ok = await clearNote(note.id);
+      // Write failed: the note is already back in the list, nothing to undo.
+      if (!ok) setUndo((u) => (u?.id === note.id ? null : u));
+    },
+    [clearNote],
+  );
+
+  const handleUndo = () => {
+    if (!undo) return;
+    restoreNote(undo);
+    dismissUndo();
+  };
 
   const [completeCollapsed, setCompleteCollapsed] = useState(readCollapsed);
   const toggle = useCallback(() => setOpen((o) => !o), []);
@@ -243,7 +335,7 @@ export const QuickNoteLauncher: React.FC = () => {
     refetch();
   }, [refetch]);
 
-  // Refresh + focus on open. Expired rows drop out on each refresh.
+  // Refresh + focus on open.
   useEffect(() => {
     if (!open) return;
     refetch();
@@ -260,10 +352,14 @@ export const QuickNoteLauncher: React.FC = () => {
     inputRef.current?.focus();
   };
 
-  const nowIso = new Date().toISOString();
-  const openNotes = notes.filter((n) => !n.done);
-  const completedNotes = notes.filter((n) => n.done);
-  const openCount = openNotes.filter((n) => n.expires_at > nowIso).length;
+  const now = Date.now();
+  // `notes` already excludes cleared rows (query filters archived_at IS NULL
+  // and clears remove optimistically); the archived_at check is belt-and-braces.
+  const visibleNotes = notes.filter((n) => !n.archived_at);
+  const openNotes = visibleNotes.filter((n) => !n.done);
+  const completedNotes = visibleNotes.filter((n) => n.done);
+  // Badge: open (not done), non-archived notes. No age cutoff.
+  const openCount = openNotes.length;
 
   // Only open notes are draggable; completed ones sit below in their own section.
   const onDragEnd = (result: DropResult) => {
@@ -346,7 +442,7 @@ export const QuickNoteLauncher: React.FC = () => {
           <div>
             <h2 className="text-sm font-semibold">Quick Notes</h2>
             <p className="text-[11px]" style={{ color: COLORS.slate }}>
-              Private to you · hidden after 7 days
+              Private to you
             </p>
           </div>
           <button
@@ -393,7 +489,7 @@ export const QuickNoteLauncher: React.FC = () => {
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3" style={{ borderTop: `1px solid ${COLORS.slate}` }}>
-          {notes.length === 0 ? (
+          {visibleNotes.length === 0 ? (
             <p className="py-2 text-center text-sm" style={{ color: COLORS.slate }}>
               {loading ? 'Loading…' : 'Nothing captured yet.'}
             </p>
@@ -409,7 +505,14 @@ export const QuickNoteLauncher: React.FC = () => {
                     {(provided) => (
                       <ul ref={provided.innerRef} {...provided.droppableProps} className="space-y-1.5">
                         {openNotes.map((note, i) => (
-                          <NoteRow key={note.id} note={note} index={i} onToggle={toggleDone} />
+                          <NoteRow
+                            key={note.id}
+                            note={note}
+                            index={i}
+                            now={now}
+                            onToggle={toggleDone}
+                            onClear={handleClear}
+                          />
                         ))}
                         {provided.placeholder}
                       </ul>
@@ -441,7 +544,13 @@ export const QuickNoteLauncher: React.FC = () => {
                   {!completeCollapsed && (
                     <ul className="mt-1.5 space-y-1.5">
                       {completedNotes.map((note) => (
-                        <CompletedRow key={note.id} note={note} onToggle={toggleDone} />
+                        <CompletedRow
+                          key={note.id}
+                          note={note}
+                          now={now}
+                          onToggle={toggleDone}
+                          onClear={handleClear}
+                        />
                       ))}
                     </ul>
                   )}
@@ -451,6 +560,27 @@ export const QuickNoteLauncher: React.FC = () => {
           )}
         </div>
       </aside>
+
+      {undo && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 left-1/2 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-lg px-4 py-2.5 text-sm shadow-lg"
+          style={{ backgroundColor: COLORS.midnight, color: COLORS.white, zIndex: Z_TOAST }}
+        >
+          <span className="min-w-0 truncate">
+            Note cleared <span style={{ color: COLORS.slate }}>· {undo.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={handleUndo}
+            className="flex-shrink-0 rounded px-2 py-0.5 text-sm font-semibold hover:bg-white/10 focus:outline-none focus:ring-2"
+            style={{ color: COLORS.white, border: `1px solid ${COLORS.slate}` }}
+          >
+            Undo
+          </button>
+        </div>
+      )}
     </>
   );
 };
