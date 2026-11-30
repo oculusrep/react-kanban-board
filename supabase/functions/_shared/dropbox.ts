@@ -306,6 +306,49 @@ export async function dropboxCreateFolder(path: string): Promise<void> {
   throw new Error(`Dropbox create_folder failed: ${res.status} - ${text}`)
 }
 
+export interface DropboxFolderEntry {
+  name: string
+  path: string
+  size: number
+  modified: string | null
+}
+
+/**
+ * READ-ONLY listing of the files directly inside a folder (no recursion, folders omitted).
+ * Returns null when the folder does not exist — never creates it.
+ * https://www.dropbox.com/developers/documentation/http/documentation#files-list_folder
+ */
+export async function dropboxListFiles(path: string): Promise<DropboxFolderEntry[] | null> {
+  validateDropboxPath(path)
+  const out: DropboxFolderEntry[] = []
+  let res = await dropboxRpc('files/list_folder', { path, recursive: false, include_deleted: false })
+  for (;;) {
+    if (!res.ok) {
+      const text = await res.text()
+      if (res.status === 409 && text.includes('not_found')) return null
+      throw new Error(`Dropbox list_folder failed: ${res.status} - ${text}`)
+    }
+    const page = await res.json()
+    for (const e of page.entries ?? []) {
+      if (e['.tag'] !== 'file') continue
+      out.push({ name: e.name, path: e.path_display ?? e.path_lower, size: e.size ?? 0, modified: e.server_modified ?? null })
+    }
+    if (!page.has_more) return out
+    res = await dropboxRpc('files/list_folder/continue', { cursor: page.cursor })
+  }
+}
+
+/**
+ * READ-ONLY download of one file's bytes. Unlike downloadFile, shares the invocation's cached
+ * access token, so reading several files refreshes an expired token once, not once per file.
+ */
+export async function dropboxDownload(path: string): Promise<Uint8Array> {
+  validateDropboxPath(path)
+  const res = await dropboxRequest(DROPBOX_CONTENT_URL, { headers: { 'Dropbox-API-Arg': headerSafeJson({ path }) } })
+  if (!res.ok) throw new Error(`Dropbox download failed: ${res.status} - ${await res.text()}`)
+  return new Uint8Array(await res.arrayBuffer())
+}
+
 export interface UploadResult {
   path: string
   size: number

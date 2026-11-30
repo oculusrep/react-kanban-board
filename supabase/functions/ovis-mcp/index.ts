@@ -25,6 +25,12 @@
  * Cash (cash_position.ts, docs/CASH_FLOW_DASHBOARD_AUDIT.md v1.6): get_cash_position — read-only,
  * admin-only (is_admin() as the OAuth caller; the static token acts for the owner).
  *
+ * Site Story (site_research.ts, docs/SITE_RESEARCH_LLM_EXTRACTION_INVESTIGATION.md) — read-only:
+ * find_site_submit, get_site_story, get_site_submit, get_nearby_municipal_projects,
+ * get_housing_pipeline, get_nearby_schools, get_traffic_counts, get_nearby_starbucks,
+ * get_retail_generators, read_site_dropbox_files. Every call re-checks internal user +
+ * can_run_site_story + Starbucks account family. No writes, no model calls.
+ *
  * Intel (same module, docs/KNOWLEDGE_CAPTURE.md): log_intel_note files through
  * ovis-knowledge-capture's own `file` action and so needs an OAuth caller — it
  * runs as them, like the panel does. find_intel_note reads the intel_search RPC.
@@ -51,8 +57,9 @@ import {
 } from './voice_triage.ts';
 import { supabaseStore } from './voice_triage_store.ts';
 import { CASH_TOOLS, toolGetCashPosition } from './cash_position.ts';
+import { SITE_RESEARCH_TOOL_IMPLS, SITE_RESEARCH_TOOLS } from './site_research.ts';
 
-const SERVER_INFO = { name: 'ovis-mcp', version: '0.7.0' };
+const SERVER_INFO = { name: 'ovis-mcp', version: '0.8.0' };
 
 /** Link that opens a listing's review panel in OVIS (timeline, sources, conflicts, comp). */
 const OVIS_ORIGIN = 'https://ovis.oculusrep.com';
@@ -186,8 +193,8 @@ const LISTING_TOOLS = [
   },
 ] as const;
 
-/** What tools/list answers: the listing tools, the voice-triage desk, then cash (admin-only). */
-const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS];
+/** What tools/list answers: the listing tools, the voice-triage desk, cash (admin-only), then Site Story (read-only). */
+const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS, ...SITE_RESEARCH_TOOLS];
 
 // ----------------------------------------------------------------------------
 // Auth
@@ -642,6 +649,14 @@ const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unkn
   listing_activity: toolListingActivity,
   get_cash_position: (args: unknown, caller: Caller) =>
     toolGetCashPosition(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
+  ...Object.fromEntries(Object.entries(SITE_RESEARCH_TOOL_IMPLS).map(([name, impl]) => [
+    name,
+    (args: unknown, caller: Caller) => impl(args, {
+      service: getService(), caller, supabaseUrl: SUPABASE_URL, anonKey: Deno.env.get('SUPABASE_ANON_KEY')!,
+      ownerEmail: Deno.env.get('OVIS_MCP_OWNER_EMAIL') ?? DEFAULT_OWNER_EMAIL,
+      fail: (m) => new ToolError(m),
+    }),
+  ])),
   ...Object.fromEntries(Object.entries(VOICE_TOOL_IMPLS).map(([name, impl]) => [
     name,
     async (args: unknown, caller: Caller) => {
