@@ -74,6 +74,8 @@ order by anon_select desc, c.relname;
 
 **Never rebuild an RPC or view from an older migration file.** Pull the current definition from the live database first (`pg_get_functiondef` / `pg_get_viewdef`); later migrations routinely add things the old file doesn't have, and rebuilding from it silently drops them. Views created with `SELECT t.*` expand to a fixed column list at creation time, so a new table column requires recreating the view.
 
+**`CREATE OR REPLACE VIEW` must restate `WITH (security_invoker = on)` every time.** Postgres replaces a view's options with whatever the new statement lists, and `pg_get_viewdef` returns only the `SELECT`, so a definition copied from it silently drops the option. The view then runs as its owner and bypasses RLS on its base tables. This happened to `municipal_project_v` in two 2026-11-15 migrations and was fixed in `20261201122127`. Check with `select reloptions from pg_class where relname = '<view>';` after recreating a view.
+
 Verify round-trip before calling a migration done — run it inside a transaction and `ROLLBACK`, so nothing test-related persists.
 
 **A migration file that contains its own `BEGIN; … COMMIT;` cannot be round-trip tested this way.** `\i`-ing it inside your own transaction runs its `COMMIT`, which closes *your* transaction and applies the migration for real — the trailing `ROLLBACK` then rolls back nothing. Strip `BEGIN`/`COMMIT` from a copy first:
