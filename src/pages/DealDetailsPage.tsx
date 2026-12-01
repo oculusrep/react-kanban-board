@@ -7,6 +7,7 @@ import CommissionTab from '../components/CommissionTab';
 import PaymentTab from '../components/PaymentTab';
 import ActivityTab from '../components/ActivityTab';
 import CriticalDatesTab from '../components/CriticalDatesTab';
+import DealDocsPanel from '../components/dealDocs/DealDocsPanel';
 import DealHeaderBar from '../components/DealHeaderBar';
 import SharedSiteSubmitSidebar from '../components/shared/SiteSubmitSidebar';
 import DealNotesTab from '../components/deals/DealNotesTab';
@@ -554,6 +555,16 @@ export default function DealDetailsPage() {
                   </span>
                 </button>
                 <button
+                  onClick={() => handleTabChange('docs')}
+                  className={`py-2 px-1 border-b-2 font-medium text-sm ${
+                    activeTab === 'docs'
+                      ? 'border-blue-500 text-blue-600'
+                      : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                  }`}
+                >
+                  Docs
+                </button>
+                <button
                   onClick={() => handleTabChange('activity')}
                   className={`py-2 px-1 border-b-2 font-medium text-sm ${
                     activeTab === 'activity'
@@ -671,6 +682,12 @@ export default function DealDetailsPage() {
                   <CriticalDatesTab dealId={deal.id} deal={deal} />
                 )}
               </>
+            )}
+
+            {activeTab === 'docs' && deal.id && !isNewDeal && (
+              <div className="bg-white rounded border border-gray-200">
+                <DealDocsPanel objectType="deal" objectId={deal.id} />
+              </div>
             )}
 
             {activeTab === 'activity' && (

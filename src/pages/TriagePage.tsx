@@ -32,6 +32,7 @@ import {
   ExclamationTriangleIcon, UserPlusIcon, UserMinusIcon,
 } from '@heroicons/react/24/outline';
 import ContactFormModal from '../components/ContactFormModal';
+import TriageDealDocsSection from '../components/dealDocs/TriageDealDocsSection';
 import { splitPersonName } from '../utils/personName';
 import { prepareInsert } from '../lib/supabaseHelpers';
 import {
@@ -555,6 +556,9 @@ export function TriagePage() {
         <p className="mt-1 text-sm" style={{ color: STEEL }}>
           Obligations extracted from {OWNER_EMAIL}. Handled archives the conversation in Gmail.
         </p>
+
+        {/* Deal Docs: Red / Yellow deals whose executed paperwork would block a payout. */}
+        <div className="mt-4"><TriageDealDocsSection /></div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button

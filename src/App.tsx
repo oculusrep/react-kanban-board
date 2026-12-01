@@ -33,6 +33,7 @@ import NewPropertyPage from "./components/property/NewPropertyPage";
 import Navbar from "./components/Navbar";
 import StarbucksDealBoardPage from "./pages/StarbucksDealBoardPage";
 import TriagePage from './pages/TriagePage';
+import DealDocsPage from './pages/DealDocsPage';
 import SearchTestPage from "./components/SearchTestPage";
 import SearchDebugPage from "./components/SearchDebugPage";
 import NotesDebugPage from "./pages/NotesDebugPage";
@@ -178,6 +179,7 @@ function App() {
           <Route path="master-pipeline" element={<CoachRoute><BrokerLiteRoute permission="can_view_master_pipeline"><KanbanBoard /></BrokerLiteRoute></CoachRoute>} />
           <Route path="starbucks-board" element={<CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><StarbucksDealBoardPage /></BrokerLiteRoute></CoachRoute>} />
           <Route path="triage" element={<CoachRoute><TriagePage /></CoachRoute>} />
+          <Route path="deal-docs" element={<CoachRoute><DealDocsPage /></CoachRoute>} />
           <Route path="tasks" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TasksDashboardPage /></BrokerLiteRoute></CoachRoute>} />
           <Route path="tasks/all" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TasksPage /></BrokerLiteRoute></CoachRoute>} />
           <Route path="tasks/queue" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TaskQueuePage /></BrokerLiteRoute></CoachRoute>} />

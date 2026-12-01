@@ -31,6 +31,10 @@
  * get_retail_generators, read_site_dropbox_files. Every call re-checks internal user +
  * can_run_site_story + Starbucks account family. No writes, no model calls.
  *
+ * Deal Docs (deal_docs.ts, docs/DEAL_DOCS_AUDIT.md): get_deal_docs, get_deal_milestones, list_doc_audit,
+ * rescan_deal_docs (calls the deal-docs function), approve_payout_dates (WRITE, admin-only, through the
+ * approve_payout_date_proposals RPC; only after Mike approves specific proposals).
+ *
  * Intel (same module, docs/KNOWLEDGE_CAPTURE.md): log_intel_note files through
  * ovis-knowledge-capture's own `file` action and so needs an OAuth caller — it
  * runs as them, like the panel does. find_intel_note reads the intel_search RPC.
@@ -58,8 +62,9 @@ import {
 import { supabaseStore } from './voice_triage_store.ts';
 import { CASH_TOOLS, toolGetCashPosition } from './cash_position.ts';
 import { SITE_RESEARCH_TOOL_IMPLS, SITE_RESEARCH_TOOLS } from './site_research.ts';
+import { DEAL_DOCS_TOOL_IMPLS, DEAL_DOCS_TOOLS } from './deal_docs.ts';
 
-const SERVER_INFO = { name: 'ovis-mcp', version: '0.8.0' };
+const SERVER_INFO = { name: 'ovis-mcp', version: '0.9.0' };
 
 /** Link that opens a listing's review panel in OVIS (timeline, sources, conflicts, comp). */
 const OVIS_ORIGIN = 'https://ovis.oculusrep.com';
@@ -194,7 +199,7 @@ const LISTING_TOOLS = [
 ] as const;
 
 /** What tools/list answers: the listing tools, the voice-triage desk, cash (admin-only), then Site Story (read-only). */
-const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS, ...SITE_RESEARCH_TOOLS];
+const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS, ...SITE_RESEARCH_TOOLS, ...DEAL_DOCS_TOOLS];
 
 // ----------------------------------------------------------------------------
 // Auth
@@ -654,6 +659,14 @@ const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unkn
     (args: unknown, caller: Caller) => impl(args, {
       service: getService(), caller, supabaseUrl: SUPABASE_URL, anonKey: Deno.env.get('SUPABASE_ANON_KEY')!,
       ownerEmail: Deno.env.get('OVIS_MCP_OWNER_EMAIL') ?? DEFAULT_OWNER_EMAIL,
+      fail: (m) => new ToolError(m),
+    }),
+  ])),
+  ...Object.fromEntries(Object.entries(DEAL_DOCS_TOOL_IMPLS).map(([name, impl]) => [
+    name,
+    (args: unknown, caller: Caller) => impl(args, {
+      service: getService(), caller, supabaseUrl: SUPABASE_URL, anonKey: Deno.env.get('SUPABASE_ANON_KEY')!,
+      invoke: (fn, body) => invokeFunction(fn, body),
       fail: (m) => new ToolError(m),
     }),
   ])),

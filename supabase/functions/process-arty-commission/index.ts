@@ -47,6 +47,8 @@ interface ProcessCommissionRequest {
   payment_split_id: string;
   skip_email?: boolean;
   preview_only?: boolean;  // If true, just return the breakdown without creating anything
+  // Deal Docs pay gate (docs/DEAL_DOCS_AUDIT.md): an admin's logged override reason when the deal isn't GREEN.
+  deal_docs_override_reason?: string;
   email_overrides?: EmailOverrides;
 }
 
@@ -251,6 +253,26 @@ serve(async (req) => {
     const paymentName = payment?.payment_name || 'Payment';
 
     console.log(`[ProcessArtyCommission] Step 1 SUCCESS: Deal: ${dealName}, Payment: ${paymentName}, Amount: $${grossCommission}`);
+
+    // ========================================================================
+    // Deal Docs pay gate - checked BEFORE any QuickBooks work. The database trigger on
+    // payment_split enforces it again at step 5; checking here keeps a refused payout
+    // from leaving QBO entries behind with an unpaid split.
+    // ========================================================================
+    // deal_docs_pay_gate says whether the trigger is live ('enforced'); missing RPC = not deployed yet.
+    const { data: gate, error: gateErr } = await supabase.rpc('deal_docs_pay_gate', { p_deal_id: deal?.id });
+    const docsGreen = !!gateErr || gate?.allowed === true;
+    const docsReason = gate?.status
+      ? `Deal Docs ${gate.status}. ${gate.summary ?? ''}`.trim()
+      : 'deal documents have not been audited yet (run a Deal Docs scan)';
+    if (gateErr) console.warn('[ProcessArtyCommission] deal_docs_pay_gate unavailable — gate not deployed:', gateErr.message);
+    const overrideReason = (request.deal_docs_override_reason ?? '').trim();
+    if (!request.preview_only && !docsGreen && overrideReason.length < 3) {
+      return new Response(
+        JSON.stringify({ success: false, error: `DEAL_DOCS_GATE: ${dealName} — ${docsReason}`, deal_docs_gate: { allowed: false, status: gate?.status ?? null, summary: docsReason } }),
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     // ========================================================================
     // STEP 2: Get Arty's commission mapping and draw balance
@@ -533,10 +555,19 @@ serve(async (req) => {
     // ========================================================================
     // STEP 5: Mark payment split as paid
     // ========================================================================
-    await supabase
-      .from('payment_split')
-      .update({ paid: true, paid_date: transactionDate })
-      .eq('id', request.payment_split_id);
+    // Through the Deal Docs gate: a plain update when GREEN, else the admin's logged override
+    // (the caller was verified as an admin above; the RPC re-checks p_acted_by is an admin).
+    const markPaid = docsGreen
+      ? await supabase.from('payment_split').update({ paid: true, paid_date: transactionDate }).eq('id', request.payment_split_id)
+      : await supabase.rpc('mark_split_paid_with_override', {
+          p_split_id: request.payment_split_id, p_reason: overrideReason, p_paid_date: transactionDate,
+          p_acted_by: user.id, p_via: 'process-arty-commission',
+        });
+    if (markPaid.error) {
+      // QBO entries already exist at this point; say so loudly rather than report success.
+      console.error('[ProcessArtyCommission] Step 5 FAILED - QBO entries created but split NOT marked paid:', markPaid.error);
+      throw new Error(`QuickBooks entries were created, but the split could not be marked paid: ${markPaid.error.message}`);
+    }
 
     // ========================================================================
     // STEP 6: Send email notification

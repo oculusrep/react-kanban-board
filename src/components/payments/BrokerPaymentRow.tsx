@@ -6,12 +6,16 @@ import { supabase } from '../../lib/supabaseClient';
 import { BrokerPaymentSplit } from '../../types/payment-dashboard';
 import DatePickerInput from './DatePickerInput';
 import ArtyCommissionEmailModal from './ArtyCommissionEmailModal';
+import { useAuth } from '../../contexts/AuthContext';
+import { dealDocsGateReason, overrideMarkSplitPaid, payGate } from '../../lib/dealDocs';
 
 interface BrokerPaymentRowProps {
   split: BrokerPaymentSplit;
   paymentId: string;
   onUpdate: () => void;
   onOptimisticUpdate?: (splitId: string, updates: { paid?: boolean; paid_date?: string | null }) => void;
+  /** Deal of this payment — enables the Deal Docs pay gate (docs/DEAL_DOCS_AUDIT.md). */
+  dealId?: string;
 }
 
 interface QBCommissionResult {
@@ -24,7 +28,14 @@ interface QBCommissionResult {
   error?: string;
 }
 
-const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, onUpdate, onOptimisticUpdate }) => {
+const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, onUpdate, onOptimisticUpdate, dealId }) => {
+  const { userRole } = useAuth();
+  // Deal Docs gate: executed LOI + lease + commission agreement (GREEN) before a split is marked paid.
+  const [docsBlock, setDocsBlock] = useState<{ status: string | null; summary: string } | null>(null);
+  const [checkingDocs, setCheckingDocs] = useState(false);
+  const [overrideDraft, setOverrideDraft] = useState('');
+  // Admin's logged override reason, set when "Override and mark paid" is clicked; consumed by the write.
+  const [overrideReason, setOverrideReason] = useState<string | null>(null);
   const [showQboConfirmDialog, setShowQboConfirmDialog] = useState(false);
   const [pendingPaidState, setPendingPaidState] = useState<boolean | null>(null);
 
@@ -131,7 +142,24 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
   };
 
   // When user clicks the checkbox to mark as paid
-  const handleCheckboxChange = (paid: boolean) => {
+  const handleCheckboxChange = async (paid: boolean, overrideDocsGate = false) => {
+    if (paid && dealId && !overrideDocsGate) {
+      setCheckingDocs(true);
+      try {
+        const gate = await payGate(dealId);
+        if (!gate.allowed) {
+          setDocsBlock({ status: gate.status, summary: gate.summary });
+          return;
+        }
+      } catch (e) {
+        // Could not check: say so and block, rather than pay on an unknown.
+        setDocsBlock({ status: null, summary: `Could not check deal documents: ${(e as Error).message}` });
+        return;
+      } finally {
+        setCheckingDocs(false);
+      }
+    }
+    setDocsBlock(null);
     if (paid) {
       // For Arty: open the preview-and-send modal instead of the basic QBO confirm dialog.
       // The modal handles QB posting, email, and marking paid in one step.
@@ -169,17 +197,26 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
       onOptimisticUpdate(split.payment_split_id, { paid, paid_date: newDate });
     }
 
-    const { error } = await supabase
-      .from('payment_split')
-      .update({
-        paid: paid,
-        paid_date: newDate,
-      })
-      .eq('id', split.payment_split_id);
+    // Unpaid → paid is gated in the database; an admin override goes through the logged RPC.
+    let error: { message: string } | null = null;
+    if (paid && overrideReason) {
+      try { await overrideMarkSplitPaid(split.payment_split_id, overrideReason, newDate); } catch (e) { error = { message: (e as Error).message }; }
+      setOverrideReason(null);
+    } else {
+      ({ error } = await supabase
+        .from('payment_split')
+        .update({
+          paid: paid,
+          paid_date: newDate,
+        })
+        .eq('id', split.payment_split_id));
+    }
 
     if (error) {
       console.error('Error updating payment split:', error);
-      alert('Failed to update broker payment status');
+      const gate = dealDocsGateReason(error);
+      if (gate) setDocsBlock({ status: null, summary: gate });
+      else alert('Failed to update broker payment status');
       // Revert on error
       setLocalPaid(split.paid);
       setLocalPaidDate(split.paid_date);
@@ -270,9 +307,48 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
       {showArtyEmailModal && (
         <ArtyCommissionEmailModal
           paymentSplitId={split.payment_split_id}
-          onClose={() => setShowArtyEmailModal(false)}
+          dealDocsOverrideReason={overrideReason}
+          onClose={() => { setShowArtyEmailModal(false); setOverrideReason(null); }}
           onSuccess={handleArtyEmailSuccess}
         />
+      )}
+
+      {/* Deal Docs pay gate */}
+      {docsBlock && (
+        <tr>
+          <td colSpan={7} className="px-2 py-3 border-y" style={{ borderColor: '#A27B5C', backgroundColor: '#FFFBEB' }}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="text-sm" style={{ color: '#002147' }}>
+                <span className="font-medium">Can't mark {split.broker_name}'s split paid yet</span>
+                {docsBlock.status ? ` — Deal Docs status ${docsBlock.status}. ` : ' — '}
+                {docsBlock.summary}
+                <div className="text-xs mt-0.5" style={{ color: '#4A6B94' }}>Office rule: executed LOI, lease and commission agreement must all be on file.</div>
+              </div>
+              <div className="flex gap-2 shrink-0">
+                {userRole === 'admin' && (
+                  <>
+                    <input
+                      value={overrideDraft}
+                      onChange={(e) => setOverrideDraft(e.target.value)}
+                      placeholder="Override reason (logged)"
+                      className="px-2 py-1 text-xs border rounded w-56"
+                      style={{ borderColor: '#A27B5C' }}
+                    />
+                    <button
+                      disabled={overrideDraft.trim().length < 3}
+                      onClick={() => { setOverrideReason(overrideDraft.trim()); setOverrideDraft(''); void handleCheckboxChange(true, true); }}
+                      className="px-3 py-1 text-xs font-medium rounded border disabled:opacity-50"
+                      style={{ borderColor: '#A27B5C', color: '#7C2D12', backgroundColor: '#FFFFFF' }}
+                    >
+                      Override and mark paid
+                    </button>
+                  </>
+                )}
+                <button onClick={() => { setDocsBlock(null); setOverrideDraft(''); }} className="px-3 py-1 text-xs font-medium rounded border" style={{ borderColor: '#8FA9C8', color: '#4A6B94' }}>Cancel</button>
+              </div>
+            </div>
+          </td>
+        </tr>
       )}
 
       {/* QBO Entry Confirmation Dialog */}
@@ -357,7 +433,7 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
               type="checkbox"
               checked={localPaid}
               onChange={(e) => handleCheckboxChange(e.target.checked)}
-              disabled={isCreatingQBEntry || showQboConfirmDialog}
+              disabled={isCreatingQBEntry || showQboConfirmDialog || checkingDocs}
               className="h-4 w-4 text-green-600 focus:ring-green-500 border-gray-300 rounded disabled:opacity-50"
             />
             {isCreatingQBEntry && (

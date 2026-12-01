@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabaseClient';
+import { DealDocsGateError, markSplitPaidGated } from '../../lib/dealDocs';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   DisbursementRow,
   DisbursementFilters,
@@ -70,6 +72,7 @@ const deleteQBCommissionEntry = async (paymentSplitId: string): Promise<QBCommis
 };
 
 const DisbursementReportTab: React.FC = () => {
+  const { userRole } = useAuth();
   const [disbursements, setDisbursements] = useState<DisbursementRow[]>([]);
   const [filteredDisbursements, setFilteredDisbursements] = useState<DisbursementRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -483,15 +486,20 @@ const DisbursementReportTab: React.FC = () => {
         const wasPreviouslyPaid = disbursement.disbursement_paid;
         const wasPreviouslyUnpaid = !disbursement.disbursement_paid;
 
-        const { error } = await supabase
-          .from('payment_split')
-          .update({
-            paid_date: newDate,
-            paid: newDate ? true : false // Auto-mark as paid if date is set
-          })
-          .eq('id', splitId);
+        if (newDate && wasPreviouslyUnpaid) {
+          // Unpaid → paid goes through the Deal Docs gate (admin override prompts for a reason).
+          await markSplitPaidGated(splitId, newDate, userRole === 'admin');
+        } else {
+          const { error } = await supabase
+            .from('payment_split')
+            .update({
+              paid_date: newDate,
+              paid: newDate ? true : false // Auto-mark as paid if date is set
+            })
+            .eq('id', splitId);
 
-        if (error) throw error;
+          if (error) throw error;
+        }
 
         // If setting a date on a previously unpaid split, create QBO commission entry
         if (newDate && wasPreviouslyUnpaid) {
@@ -531,7 +539,7 @@ const DisbursementReportTab: React.FC = () => {
       await fetchDisbursements();
     } catch (error) {
       console.error('Error updating paid date:', error);
-      alert('Failed to update paid date. Please try again.');
+      alert(error instanceof DealDocsGateError ? error.message : 'Failed to update paid date. Please try again.');
     }
   };
 
@@ -544,15 +552,20 @@ const DisbursementReportTab: React.FC = () => {
       if (disbursement.type === 'broker') {
         // Update broker split
         const splitId = disbursement.id.replace('broker-', '');
-        const { error } = await supabase
-          .from('payment_split')
-          .update({
-            paid: newPaidStatus,
-            paid_date: paidDate
-          })
-          .eq('id', splitId);
+        if (newPaidStatus && paidDate) {
+          // Unpaid → paid goes through the Deal Docs gate (admin override prompts for a reason).
+          await markSplitPaidGated(splitId, paidDate, userRole === 'admin');
+        } else {
+          const { error } = await supabase
+            .from('payment_split')
+            .update({
+              paid: newPaidStatus,
+              paid_date: paidDate
+            })
+            .eq('id', splitId);
 
-        if (error) throw error;
+          if (error) throw error;
+        }
 
         // If marking as paid, create QBO commission entry (Bill or Journal Entry)
         if (newPaidStatus && paidDate) {
@@ -592,7 +605,7 @@ const DisbursementReportTab: React.FC = () => {
       await fetchDisbursements();
     } catch (error) {
       console.error('Error toggling disbursement status:', error);
-      alert('Failed to update disbursement status. Please try again.');
+      alert(error instanceof DealDocsGateError ? error.message : 'Failed to update disbursement status. Please try again.');
     }
   };
 
