@@ -84,10 +84,11 @@ export interface ExtractResult {
 
 /** Executed first, then needs-review, then the newest draft. */
 export function pickDocsForExtraction(docs: ScannedDoc[]): ScannedDoc[] {
-  // Executed, then needs-review, then a file named as signed/executed, then the newest draft.
-  const rank = (d: ScannedDoc) => (d.executed_status === 'executed' ? 0 : d.executed_status === 'needs_review' ? 1 : /\b(signed|executed|fully executed)\b/i.test(d.file_name) ? 2 : 3);
+  // Executed, then needs-review, then the newest draft. "Signed" in a name means nothing.
+  const rank = (d: ScannedDoc) => (d.executed_status === 'executed' ? 0 : d.executed_status === 'needs_review' ? 1 : 2);
   const best = (type: string) => docs
-    .filter((d) => d.doc_type === type && !d.error)
+    // PDFs only: Word files are never opened (office rule: executed copies are PDF).
+    .filter((d) => d.doc_type === type && !d.error && /\.pdf$/i.test(d.file_name))
     .sort((a, b) => rank(a) - rank(b) || b.server_modified.localeCompare(a.server_modified))[0];
   const out: ScannedDoc[] = [];
   const ca = best('Commission Agreement');

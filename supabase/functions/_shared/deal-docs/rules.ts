@@ -243,9 +243,19 @@ export type SignatureCheck = 'all_signed' | 'some_unsigned' | 'none_signed' | 'u
 
 export interface StatusInput {
   fileName: string;
+  /** Full Dropbox path; executed copies belong in a `_Closed` folder. Omitted = not checked. */
+  dropboxPath?: string;
   typeConfidence: number;
   audit: AuditTrail;
   signatureCheck: SignatureCheck | null;
+}
+
+/** Office convention (Mike, 2026-12-01): executed LOI / lease / commission agreement are PDFs in `_Closed/`. */
+export function isPdfName(fileName: string): boolean {
+  return /\.pdf$/i.test(fileName.trim());
+}
+export function inClosedFolder(path: string): boolean {
+  return path.split('/').some((seg) => seg.trim().toLowerCase() === '_closed');
 }
 
 export interface StatusDecision { status: ExecutedStatus; reasons: string[] }
@@ -256,12 +266,23 @@ export function decideExecutedStatus(i: StatusInput): StatusDecision {
   const sigDone = i.signatureCheck === 'all_signed';
   const reasons: string[] = [];
 
+  // Executed copies are always PDFs. A Word file is a draft, whatever its name says.
+  if (!isPdfName(i.fileName)) {
+    return e
+      ? { status: 'needs_review', reasons: ['"E." prefix on a Word file — executed copies must be PDF'] }
+      : { status: 'not_executed', reasons: ['Word file (executed copies are always PDF)'] };
+  }
+  const misfiled = i.dropboxPath !== undefined && !inClosedFolder(i.dropboxPath);
+  const filed = (why: string[]): StatusDecision => misfiled
+    ? { status: 'needs_review', reasons: [...why, 'executed, but not filed in the deal\'s _Closed folder'] }
+    : { status: 'executed', reasons: why };
+
   if (i.typeConfidence < TYPE_CONFIDENCE_FLOOR) {
     reasons.push('document type is unclear');
     return { status: e || auditDone || sigDone ? 'needs_review' : 'not_executed', reasons };
   }
-  if (e && auditDone) return { status: 'executed', reasons: ['"E." prefix', 'Dropbox Sign audit trail: all signers completed'] };
-  if (e && sigDone) return { status: 'executed', reasons: ['"E." prefix', 'signatures found on every signature block'] };
+  if (e && auditDone) return filed(['"E." prefix', 'Dropbox Sign audit trail: all signers completed']);
+  if (e && sigDone) return filed(['"E." prefix', 'signatures found on every signature block']);
   if (e) {
     if (i.audit.present) reasons.push(`"E." prefix but the Dropbox Sign audit trail is not complete (status: ${i.audit.status ?? 'unknown'})`);
     else if (i.signatureCheck === 'some_unsigned' || i.signatureCheck === 'none_signed') reasons.push(`"E." prefix but signature blocks look unsigned (${i.signatureCheck.replace('_', ' ')})`);
@@ -269,7 +290,7 @@ export function decideExecutedStatus(i: StatusInput): StatusDecision {
     return { status: 'needs_review', reasons };
   }
   if (auditDone) return { status: 'needs_review', reasons: ['signed per Dropbox Sign audit trail but the file name is missing the "E." prefix'] };
-  return { status: 'not_executed', reasons: ['no "E." prefix and no completed audit trail'] };
+  return { status: 'not_executed', reasons: ['no "E." prefix and no completed audit trail ("signed" in a file name does not count)'] };
 }
 
 // ---------------------------------------------------------------------------
