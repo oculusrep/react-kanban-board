@@ -19,6 +19,7 @@ import OverdueLane from '../components/tasks/dashboard/OverdueLane';
 import AwaitingLane from '../components/tasks/dashboard/AwaitingLane';
 import BrainDumpModal from '../components/tasks/BrainDumpModal';
 import QuickCaptureBar from '../components/tasks/QuickCaptureBar';
+import DealDocsTile from '../components/dealDocs/DealDocsTile';
 import { triggerSyncNow, useGoogleCalendarConnection } from '../hooks/useGoogleCalendar';
 import { localDateString } from '../types/taskBlock';
 
@@ -51,7 +52,7 @@ const addDaysLocal = (iso: string, days: number): string => {
 };
 
 export const TasksDashboardPage: React.FC = () => {
-  const { userTableId } = useAuth();
+  const { userTableId, userRole } = useAuth();
   const today = localDateString();
   const [viewDate, setViewDate] = useState(today);
   const [brainDumpOpen, setBrainDumpOpen] = useState(false);
@@ -265,6 +266,10 @@ export const TasksDashboardPage: React.FC = () => {
         {userTableId ? (
           <>
             <QuickCaptureBar ownerId={userTableId} onSaved={bumpDashboardRefresh} />
+
+            {userRole === 'admin' && (
+              <div className="mb-4 max-w-sm"><DealDocsTile /></div>
+            )}
 
             {/* Two-column dashboard (spec §11): Today's Timeline as the primary
                 column on the left so it's always in view; planning lanes stack

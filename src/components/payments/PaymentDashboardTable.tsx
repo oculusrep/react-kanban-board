@@ -895,6 +895,7 @@ const PaymentDashboardTable: React.FC<PaymentDashboardTableProps> = ({
                                         key={split.payment_split_id}
                                         split={split}
                                         paymentId={payment.payment_id}
+                                        dealId={payment.deal_id}
                                         onUpdate={onPaymentUpdate}
                                         onOptimisticUpdate={(splitId, updates) => handleUpdateBrokerSplit(payment.payment_id, splitId, updates)}
                                       />

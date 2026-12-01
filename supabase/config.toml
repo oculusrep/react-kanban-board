@@ -98,3 +98,8 @@ verify_jwt = false
 # platform gate only proves the caller holds *a* JWT, which a portal login does.
 [functions.extract-commitments]
 verify_jwt = false
+
+# Deal Docs audit (docs/DEAL_DOCS_AUDIT.md). Gate is authorizeCaller (cron secret /
+# service role / internal user JWT), so pg_cron can call it without a user JWT.
+[functions.deal-docs]
+verify_jwt = false

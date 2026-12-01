@@ -1,0 +1,111 @@
+# Deal Docs audit + milestone extractor
+
+Status (2026-12-01): **built on branch `claude/deal-docs-audit-milestones-w2w903`, not deployed, migration not applied.**
+The first live run is the SBUX – Winder, GA dry run (below); nothing runs across all deals until Mike has seen it.
+
+Builds the first half of [CRITICAL_DATES_EXTRACTION_SPEC.md](CRITICAL_DATES_EXTRACTION_SPEC.md) (deal document
+registry, classification, extraction with page + quote, proposals that never move a payment date on their own),
+plus the executed-docs audit and pay gate. Where the two differ, this doc describes what was built.
+
+## Office rule
+
+An **executed LOI, executed lease (PSA on a purchase) and executed commission agreement** must all be on file
+before any broker/agent split is paid.
+
+## Pieces
+
+| Piece | Where |
+|---|---|
+| Pure rules (classification, "E." prefix, Dropbox Sign audit trail parser, executed_status, GREEN/YELLOW/RED, milestone math, payout proposals, quote verification) | `supabase/functions/_shared/deal-docs/rules.ts` (+ `rules_test.ts`, 13 tests) |
+| Read-only Dropbox client, confined to `/Salesforce Documents/Opportunities` | `_shared/deal-docs/dropbox.ts` |
+| Page-selective PDF text (unpdf), sub-PDF (pdf-lib), DOCX (mammoth, reused) | `_shared/deal-docs/pdf.ts` |
+| Model calls (the only file naming a model) | `_shared/deal-docs/model.ts` — `DEAL_DOCS_MODEL` (default `claude-opus-5-5`), `DEAL_DOCS_CLASSIFY_EFFORT`, `DEAL_DOCS_EXTRACT_EFFORT` |
+| Folder scan / extraction orchestration | `_shared/deal-docs/scan.ts`, `extract.ts` |
+| Edge function | `supabase/functions/deal-docs` — actions `scan`, `extract`, `test` (dry run), `batch`, `suggest_folders`, `link` |
+| MCP tools | `supabase/functions/ovis-mcp/deal_docs.ts` — `get_deal_docs`, `get_deal_milestones`, `list_doc_audit`, `rescan_deal_docs`, `approve_payout_dates` |
+| Schema | `supabase/migrations/20261201131403_deal_docs_audit.sql` |
+| UI | `/deal-docs` page (Audit + Proposed payout dates tabs), `DealDocsTile` on the Tasks dashboard (admin), Deal page **Docs** tab, Triage "Deal paperwork" section, pay gate on the broker-split Paid checkbox |
+
+## Part 1 — Dropbox
+
+- **Mapping reuses `dropbox_mapping`** (287 deal rows already exist, path `/Salesforce Documents/Opportunities/<deal>`), not a
+  new column on `deal`. The Docs panel shows it, lets you fix it, and suggests folders by name similarity (`suggest_folders`).
+- **Read-only:** the code calls only `list_folder`, `get_metadata`, `download`, `get_temporary_link`. It uses the existing
+  Dropbox app's refresh token, which *also* has write scopes. To make read-only a property of the token, create a Dropbox
+  app with only `files.metadata.read` + `files.content.read` and set `DEAL_DOCS_DROPBOX_REFRESH_TOKEN` /
+  `DEAL_DOCS_DROPBOX_APP_KEY` / `DEAL_DOCS_DROPBOX_APP_SECRET`; they take precedence.
+
+## Part 2 — Classification
+
+Per PDF/DOCX (recursive):
+1. Filename → type (precedence Amendment > Commission > LOI > PSA/Lease), "E." prefix.
+2. Text layer of pages 1–2 (title) and the last 3 (Dropbox Sign audit trail). Filename + title agree → 0.97 confidence, no model call.
+3. Model only when needed: type ambiguous, or an "E." file without a completed audit trail (signature check on a PDF of
+   pages 1–2 + the last 8). Unchanged files (same Dropbox `content_hash`) are not re-read.
+4. `executed_status`:
+   - **executed** = "E." AND (audit trail completed OR model sees every signature block signed)
+   - **needs_review** = "E." but unverifiable / audit trail incomplete; OR completed audit trail without "E."; OR type confidence < 0.6
+   - **not_executed** otherwise
+- `signed_date` comes from the audit trail's completion timestamp converted to an **Eastern** date.
+- Known v1 limit: a lease whose signature page sits before long exhibits (more than ~8 pages from the end) and has no
+  audit trail comes back **needs_review**, never executed — the safe direction.
+
+## Part 3 — Audit
+
+GREEN = all three required types executed · YELLOW = none missing but one needs review / misnamed / type unclear ·
+RED = a required type has no executed or reviewable file (drafts alone count as missing).
+Audited stages: At Lease/PSA, Under Contract / Contingent, Booked, Executed Payable (Closed Paid left out: already paid).
+Unscanned deals show as "Not scanned", never as zero.
+
+**Pay gate:** `deal_docs_pay_gate(deal_id)`; the broker split Paid checkbox (Payments dashboard) refuses unless GREEN,
+shows the reason, and offers **Override** to admins. An unscanned deal is blocked too — so deploy the UI **after** the
+backfill scan, or every payout will need an override. This is a UI gate only (see open questions).
+
+## Part 4 — Milestones and payouts
+
+- Extraction reads the executed commission agreement, the executed lease and up to two executed amendments (falls back to
+  the best non-executed version with an "estimate only" warning).
+- Every item has page + verbatim quote. **Grounding:** the quote is matched against the cited page's text layer (±1 page);
+  if the page has text and the quote isn't there, the item is **dropped** and logged. Scanned pages can't be verified: the
+  item is kept with `quote_verified = false` and can only yield an *estimate*.
+- **critical_date writes** (executed + verified items with a stated calendar date only):
+  manual date exists → never touched; a differing value is recorded as a conflict ("document says X, OVIS has Y");
+  empty non-timeline placeholder → filled; otherwise a new row with `source = 'extracted'`, `send_email = false`,
+  citation in `source_document_id/source_page/source_quote`. Editing an extracted date in the UI flips it to `manual`.
+  Relative rules ("120 days after delivery of full plans") are stored in `deal_milestones`, not as a date.
+- **Payout proposals**: triggers matched to payments by installment; date = milestone date + lag.
+  *milestone-based* only when the trigger is from an executed, verified document AND the milestone date is manual or
+  read from an executed document; otherwise *estimate (unverified)* (e.g. anchored on `deal.estimated_execution_date`).
+- **Nothing changes a payment until Mike approves** (Deal Docs → Proposed payout dates, Docs tab, or MCP
+  `approve_payout_dates`). The `approve_payout_date_proposals` RPC (admin / service_role) sets
+  `payment_date_estimated` **and** `payment_date_auto_calculated` (so `track_payment_date_source` keeps the source),
+  source `critical_date` for an unedited milestone-based date, `broker_override` for estimates or edited dates. A proposal
+  whose payment date moved since it was proposed is marked `stale`, not applied. Verified in a rolled-back transaction
+  on Winder's real payments (2026-12-01).
+
+No column was added to `payment`, `payment_split` or any forecast table.
+
+## Running it
+
+```bash
+# Dry run, one deal (writes nothing):
+curl -X POST "$SUPABASE_URL/functions/v1/deal-docs" -H "Authorization: Bearer <internal user JWT or service key>" \
+  -d '{"action":"test","deal_id":"da404ee4-87a6-4f83-a9f8-870cc346c321"}'
+# Backfill in batches of ≤10, never-scanned deals first:
+  -d '{"action":"batch","limit":10,"extract":false}'
+```
+
+## Deploy order
+
+1. Apply `20261201131403_deal_docs_audit.sql` (psql path in CLAUDE.md) and record it in `schema_migrations`.
+2. `supabase functions deploy deal-docs` and `ovis-mcp`.
+3. Winder `test` → Mike reviews → `batch` scans (no extraction) → review RED/YELLOW → `batch` with `extract:true`.
+4. Merge to `main` (ships the UI and the pay gate) only after step 3's scans exist.
+
+## Open questions for Mike
+
+1. **Pay gate in the database?** Today only the Payments-dashboard checkbox is gated. Other paths (Arty draw modal opened
+   from that checkbox is covered; PaymentTab, bookkeeper/QBO flows, direct edits) are not. A `BEFORE UPDATE OF paid` trigger
+   on `payment_split` would cover all of them — that is a schema change on a payment table, so not done without a yes.
+2. Should Closed Paid deals be audited (historic cleanup) or stay out?
+3. Read-only Dropbox app: create one (see Part 1) or accept code-level read-only on the existing token?
