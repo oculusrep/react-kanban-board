@@ -90,6 +90,18 @@ Deno.test('executed_status rules', () => {
   assertEquals(decideExecutedStatus({ fileName: 'Lease draft.pdf', typeConfidence: 0.97, audit: NO_AUDIT, signatureCheck: null }).status, 'not_executed');
 });
 
+Deno.test('office rules: executed = "E." PDF filed in _Closed; Word never; "SIGNED" means nothing', () => {
+  const done = parseDropboxSignAudit(AUDIT_PAGE);
+  const base = { typeConfidence: 0.97, audit: done, signatureCheck: null };
+  assertEquals(decideExecutedStatus({ ...base, fileName: 'E. Comm Agmt.pdf', dropboxPath: '/Opp/Deal/_Closed/E. Comm Agmt.pdf' }).status, 'executed');
+  const misfiled = decideExecutedStatus({ ...base, fileName: 'E. Comm Agmt.pdf', dropboxPath: '/Opp/Deal/E. Comm Agmt.pdf' });
+  assertEquals(misfiled.status, 'needs_review');
+  assert(misfiled.reasons.some((r) => r.includes('_Closed')));
+  assertEquals(decideExecutedStatus({ ...base, fileName: 'E. Comm Agmt.docx', dropboxPath: '/Opp/Deal/_Closed/E. Comm Agmt.docx' }).status, 'needs_review');
+  assertEquals(decideExecutedStatus({ ...base, audit: NO_AUDIT, fileName: 'Comm Agmt.docx' }).status, 'not_executed');
+  assertEquals(decideExecutedStatus({ typeConfidence: 0.97, audit: NO_AUDIT, signatureCheck: null, fileName: 'c.(CA) - Commission Agreement - SIGNED.pdf', dropboxPath: '/Opp/Deal/_Closed/c.(CA) - Commission Agreement - SIGNED.pdf' }).status, 'not_executed');
+});
+
 Deno.test('deal audit colours', () => {
   const doc = (doc_type: any, executed_status: any, file_name = 'x.pdf') => ({ doc_type, executed_status, file_name, dropbox_path: `/d/${file_name}`, confidence: 0.97 });
   assertEquals(auditDeal([doc('LOI', 'executed'), doc('Lease', 'executed'), doc('Commission Agreement', 'executed')]).status, 'GREEN');

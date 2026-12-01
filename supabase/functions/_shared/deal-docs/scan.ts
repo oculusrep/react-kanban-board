@@ -138,6 +138,11 @@ export async function scanFile(f: DropboxFile, apiKey: string | null, diagnoseSi
   if (byName.type === 'Other' && !base.has_e_prefix) {
     return finish({ ...base, doc_type: 'Other', confidence: 0.8, type_method: 'filename', status_reasons: [byName.reason, 'not opened (non-contract file name)'] }, EMPTY_AUDIT, null);
   }
+  // Word files are drafts by office rule (executed copies are PDFs): name only, never opened.
+  if (!/\.pdf$/i.test(f.name)) {
+    const t = byName.type ?? 'Other';
+    return finish({ ...base, doc_type: t, doc_subtype: byName.subtype, confidence: byName.type ? 0.8 : 0.7, type_method: 'filename', status_reasons: [byName.reason, 'Word file — not opened'] }, EMPTY_AUDIT, null);
+  }
   if (f.size > MAX_READ_BYTES) {
     const d = decideType(f.name, '');
     return finish({ ...base, doc_type: d.type, doc_subtype: d.subtype, confidence: Math.min(d.confidence, 0.59), type_method: d.method, status_reasons: [`file is ${(f.size / 1048576).toFixed(0)} MB — too large to read automatically`] }, EMPTY_AUDIT, null);
@@ -214,7 +219,7 @@ function addUsage(doc: ScannedDoc, u: ModelUsage) {
 }
 
 function finish(doc: ScannedDoc, audit: AuditTrail, sig: ScannedDoc['signature_check'] & any): ScannedDoc {
-  const st = decideExecutedStatus({ fileName: doc.file_name, typeConfidence: doc.confidence, audit, signatureCheck: sig });
+  const st = decideExecutedStatus({ fileName: doc.file_name, dropboxPath: doc.dropbox_path, typeConfidence: doc.confidence, audit, signatureCheck: sig });
   doc.executed_status = st.status;
   doc.status_reasons = [...st.reasons, ...doc.status_reasons];
   if (audit.present) {

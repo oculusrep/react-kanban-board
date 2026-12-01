@@ -149,8 +149,10 @@ async function persistScan(db: SupabaseClient, dealId: string, s: ScanResult) {
       doc_subtype: d.doc_subtype, confidence: d.confidence, type_method: d.type_method, executed_status: d.executed_status,
       status_reasons: d.status_reasons, has_e_prefix: d.has_e_prefix, signers: d.signers, signed_date: d.signed_date,
       signed_date_source: d.signed_date_source, audit_trail: d.audit_trail, signature_check: d.signature_check,
-      model_used: d.model_used, web_url: d.web_url, scan_error: d.error, last_scanned: d.reused ? undefined : now, removed_at: null,
-    })).map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)));
+      // last_scanned = last time this scan saw the file (re-read or confirmed unchanged by content hash).
+      // Every row carries every key: a bulk upsert NULLs keys missing from some rows.
+      model_used: d.model_used, web_url: d.web_url, scan_error: d.error, last_scanned: now, removed_at: null,
+    }));
     if (rows.length) {
       const { error } = await db.from('deal_documents').upsert(rows, { onConflict: 'deal_id,dropbox_path' });
       if (error) throw new Error(`deal_documents upsert: ${error.message}`);

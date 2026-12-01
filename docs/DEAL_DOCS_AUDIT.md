@@ -1,10 +1,9 @@
 # Deal Docs audit + milestone extractor
 
-Status (2026-12-01): **merged to `main`. `deal-docs` edge function deployed. Migrations NOT applied yet** (both
-production schema changes need Mike's explicit go-ahead; the agent's attempt was blocked by the permission check).
-Until `20261201131403` is applied the Deal Docs tile and triage section hide themselves, the page/tab say "not set up
-yet", and the pay-gate pre-check allows everything (missing RPC = gate not live). `ovis-mcp` and
-`process-arty-commission` are not redeployed yet — do that right after the first migration.
+Status (2026-12-01, evening): **live.** Migration `20261201131403` applied and recorded; `deal-docs`, `ovis-mcp`
+and `process-arty-commission` deployed; UI merged to `main`. The payout block (migration `20261201135239`) is written,
+tested and **not applied** — apply it after the backfill scan (until then the pay-gate check allows everything).
+SBUX - Winder, GA is scanned and saved (RED). No other deal has been scanned.
 
 Builds the first half of [CRITICAL_DATES_EXTRACTION_SPEC.md](CRITICAL_DATES_EXTRACTION_SPEC.md) (deal document
 registry, classification, extraction with page + quote, proposals that never move a payment date on their own),
@@ -39,6 +38,13 @@ before any broker/agent split is paid.
   `DEAL_DOCS_DROPBOX_APP_KEY` / `DEAL_DOCS_DROPBOX_APP_SECRET`; they take precedence.
 
 ## Part 2 — Classification
+
+**Office naming rules (Mike, 2026-12-01):**
+- Executed LOI / lease / commission agreement are **PDFs named `E. …` and filed in the deal's `_Closed/` folder.**
+- Word files are drafts. They are classified from the file name and **never opened**; an `E.` Word file is flagged
+  needs_review ("executed copies must be PDF"). Extraction reads PDFs only.
+- "SIGNED" (or "c.") in a file name means nothing. A verified `E.` PDF outside `_Closed/` is needs_review (misfiled).
+- The model signature check runs only on `E.` PDFs with no completed Dropbox Sign audit trail.
 
 Per PDF/DOCX (recursive):
 1. Filename → type (precedence Amendment > Commission > LOI > PSA/Lease), "E." prefix.
@@ -164,3 +170,16 @@ Open questions raised by the run:
 2. **Signature check on non-"E." files:** today it runs only on "E." files (cost). Running it on any file named
    SIGNED would have flagged the unsigned Oculus block on the CA automatically.
 3. Update Winder's estimated execution date to 2027-01-31 so payment 1's proposal moves?
+
+### Saved scan, 2026-12-01 (after the rules above)
+
+- Audit **RED**: "Missing: LOI (8 unexecuted versions only), Lease (no file found), Commission Agreement (2 unexecuted
+  versions only)." 22 files saved in `deal_documents`, 0 executed — expected until Mike renames the signed copies to
+  `E. …` (he will; the `c.` prefix was Arty's and is not the convention).
+- The signed commission agreement PDF differs from the Word draft: payment 1 is due on "full execution by both parties
+  of Lease Agreement **and the removal of all contingencies**" (p.1, quote verified); payment 2 "upon Lessee opening for
+  business". OVIS has no contingency or opening date for Winder, so no payout date could be proposed; nothing changed.
+- Winder's `estimated_execution_date` moved 2026-05-24 → **2027-01-31** at Mike's request. OVIS's own trigger only
+  refreshed `payment_date_auto_calculated` (2027-01-31 / 2027-07-30); `payment_date_estimated` stayed 2026-05-24 /
+  2026-11-20 (source `auto`).
+- Bug found and fixed on the first saved run: a bulk upsert mixing new and unchanged files NULLed `last_scanned`.
