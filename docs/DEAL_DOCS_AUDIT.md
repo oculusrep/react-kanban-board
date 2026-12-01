@@ -57,9 +57,26 @@ RED = a required type has no executed or reviewable file (drafts alone count as 
 Audited stages: At Lease/PSA, Under Contract / Contingent, Booked, Executed Payable (Closed Paid left out: already paid).
 Unscanned deals show as "Not scanned", never as zero.
 
-**Pay gate:** `deal_docs_pay_gate(deal_id)`; the broker split Paid checkbox (Payments dashboard) refuses unless GREEN,
-shows the reason, and offers **Override** to admins. An unscanned deal is blocked too — so deploy the UI **after** the
-backfill scan, or every payout will need an override. This is a UI gate only (see open questions).
+**Pay gate — enforced in the database** (migration `20261201135239_deal_docs_pay_gate_trigger.sql`; Mike approved
+2026-12-01: strict, server flows blocked, admin-only override):
+- Trigger `payment_split_deal_docs_gate` refuses any **unpaid → paid** change on `payment_split` unless the deal's
+  `deal_doc_audit.status = 'GREEN'`. Unscanned deals are refused. Error text starts `DEAL_DOCS_GATE:` and names the deal
+  and what's missing. Unmarking paid, changing the paid date or amounts on an already-paid split are never blocked;
+  splits already paid are untouched.
+- Covers every writer: dashboard Paid checkbox, Disbursement report (tick or entering a paid date), the payment
+  disbursement panel (Cash "owed out", payment detail), `process-arty-commission`, scripts, SQL.
+- **Override** = `mark_split_paid_with_override(split, reason, paid_date)`: admin only (`user.ovis_role = 'admin'`),
+  reason ≥ 3 chars, logged in `deal_docs_pay_override` (status + summary at the time, reason, who, via). From a server
+  function it takes `p_acted_by` (must itself be an admin); a browser caller can't pass someone else's id.
+- UI: the dashboard row shows the reason inline with a reason box + "Override and mark paid" (admins); the disbursement
+  screens prompt admins for a reason; non-admins see the reason only.
+- `process-arty-commission` checks the gate **before** creating QuickBooks entries (409 + reason, or uses the admin's
+  override reason passed from the modal), and now fails loudly if the final mark-paid step fails instead of ignoring it.
+- Round-trip tested on Winder's real splits (rolled back): unscanned blocked, RED blocked, non-admin override refused
+  (server and browser), admin override logged, date change and unmark allowed while RED, GREEN allowed.
+- Undo: `DROP TRIGGER payment_split_deal_docs_gate ON public.payment_split;`
+- Deploy order matters: with the trigger live and no scans yet, **every** payout needs an override. Apply this migration
+  only after the backfill scan.
 
 ## Part 4 — Milestones and payouts
 
@@ -100,12 +117,11 @@ curl -X POST "$SUPABASE_URL/functions/v1/deal-docs" -H "Authorization: Bearer <i
 1. Apply `20261201131403_deal_docs_audit.sql` (psql path in CLAUDE.md) and record it in `schema_migrations`.
 2. `supabase functions deploy deal-docs` and `ovis-mcp`.
 3. Winder `test` → Mike reviews → `batch` scans (no extraction) → review RED/YELLOW → `batch` with `extract:true`.
-4. Merge to `main` (ships the UI and the pay gate) only after step 3's scans exist.
+4. Apply `20261201135239_deal_docs_pay_gate_trigger.sql`, deploy `process-arty-commission`, and merge to `main`
+   (ships the UI) together — the Arty function and the disbursement screens expect the override RPC.
 
 ## Open questions for Mike
 
-1. **Pay gate in the database?** Today only the Payments-dashboard checkbox is gated. Other paths (Arty draw modal opened
-   from that checkbox is covered; PaymentTab, bookkeeper/QBO flows, direct edits) are not. A `BEFORE UPDATE OF paid` trigger
-   on `payment_split` would cover all of them — that is a schema change on a payment table, so not done without a yes.
+1. ~~Pay gate in the database~~ — approved and built (see Part 3).
 2. Should Closed Paid deals be audited (historic cleanup) or stay out?
 3. Read-only Dropbox app: create one (see Part 1) or accept code-level read-only on the existing token?

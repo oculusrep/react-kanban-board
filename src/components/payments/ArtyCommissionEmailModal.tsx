@@ -41,6 +41,8 @@ interface ArtyCommissionProcessResponse {
 
 interface ArtyCommissionEmailModalProps {
   paymentSplitId: string;
+  /** Admin's Deal Docs override reason; the function logs it and marks the split paid past the gate. */
+  dealDocsOverrideReason?: string | null;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -56,6 +58,7 @@ const parseEmailList = (raw: string): string[] =>
 
 const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
   paymentSplitId,
+  dealDocsOverrideReason,
   onClose,
   onSuccess,
 }) => {
@@ -123,6 +126,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
       const { data, error } = await supabase.functions.invoke('process-arty-commission', {
         body: {
           payment_split_id: paymentSplitId,
+          ...(dealDocsOverrideReason ? { deal_docs_override_reason: dealDocsOverrideReason } : {}),
           email_overrides: {
             to: toList,
             cc: ccList,
@@ -131,7 +135,12 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
           },
         },
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        // Non-2xx (e.g. 409 from the Deal Docs pay gate): show the function's own message.
+        let msg = error.message;
+        try { msg = (await (error as any).context?.json())?.error ?? msg; } catch { /* keep message */ }
+        throw new Error(msg.replace(/^DEAL_DOCS_GATE:\s*/, 'Deal Docs blocks this payout: '));
+      }
       if (data?.success === false && data?.error) throw new Error(data.error);
 
       setResult(data as ArtyCommissionProcessResponse);

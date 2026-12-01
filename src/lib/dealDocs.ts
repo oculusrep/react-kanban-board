@@ -197,3 +197,49 @@ export const fmtDate = (d: string | null) => {
   const [y, m, day] = d.slice(0, 10).split('-').map(Number);
   return new Date(y, m - 1, day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
+
+// ---------------------------------------------------------------------------
+// Pay gate enforced in the database (migration 20261201135239): any unpaid → paid
+// write on payment_split raises "DEAL_DOCS_GATE: <deal> — <reason>" unless the deal
+// is GREEN. Admins can override with a logged reason.
+// ---------------------------------------------------------------------------
+
+export class DealDocsGateError extends Error {
+  constructor(public reason: string) { super(`Deal Docs blocks this payout: ${reason}`); }
+}
+
+/** The gate's reason text if `err` is the pay-gate refusal, else null. */
+export function dealDocsGateReason(err: unknown): string | null {
+  const msg = String((err as { message?: string })?.message ?? err ?? '');
+  const m = msg.match(/DEAL_DOCS_GATE:\s*([\s\S]*)/);
+  return m ? m[1].trim() : null;
+}
+
+/** Admin override: logs the reason, then marks the split paid past the gate. */
+export async function overrideMarkSplitPaid(splitId: string, reason: string, paidDate?: string | null) {
+  const { data, error } = await supabase.rpc('mark_split_paid_with_override', {
+    p_split_id: splitId, p_reason: reason, p_paid_date: paidDate ?? null,
+  });
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+/**
+ * Mark a split paid; if the database gate refuses, an admin is asked for an override
+ * reason (logged) and a non-admin gets the reason as a DealDocsGateError. Throws
+ * DealDocsGateError when refused or cancelled, so callers skip their follow-up work
+ * (e.g. creating the QBO entry).
+ */
+export async function markSplitPaidGated(splitId: string, paidDate: string, isAdmin: boolean): Promise<'paid' | 'overridden'> {
+  const { error } = await supabase.from('payment_split').update({ paid: true, paid_date: paidDate }).eq('id', splitId);
+  if (!error) return 'paid';
+  const reason = dealDocsGateReason(error);
+  if (!reason) throw new Error(error.message);
+  if (!isAdmin) throw new DealDocsGateError(`${reason} Only an admin can override.`);
+  const why = window.prompt(
+    `Deal Docs blocks this payout:\n\n${reason}\n\nOffice rule: executed LOI, lease and commission agreement must be on file.\n\nType a reason to override (it is logged), or Cancel:`,
+  );
+  if (!why || why.trim().length < 3) throw new DealDocsGateError(`${reason} (not overridden)`);
+  await overrideMarkSplitPaid(splitId, why.trim(), paidDate);
+  return 'overridden';
+}

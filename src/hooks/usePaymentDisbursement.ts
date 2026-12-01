@@ -1,5 +1,7 @@
 import { useState, useCallback } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { markSplitPaidGated } from '../lib/dealDocs';
+import { useAuth } from '../contexts/AuthContext';
 import { Payment, PaymentSplit } from '../lib/types';
 
 interface DisbursementData {
@@ -127,6 +129,7 @@ const deleteQBReferralEntry = async (paymentId: string): Promise<QBReferralResul
 };
 
 export const usePaymentDisbursement = () => {
+  const { userRole } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -257,20 +260,23 @@ export const usePaymentDisbursement = () => {
         const day = String(now.getDate()).padStart(2, '0');
         return `${year}-${month}-${day}`;
       })() : null;
-      const updateData: { paid: boolean; paid_date?: string | null } = { paid, paid_date: paidDate };
+      if (paid && paidDate) {
+        // Unpaid → paid goes through the Deal Docs gate (admin override prompts for a reason).
+        await markSplitPaidGated(splitId, paidDate, userRole === 'admin');
+      } else {
+        const updateData: { paid: boolean; paid_date?: string | null } = { paid, paid_date: paidDate };
+        const { error, data } = await supabase
+          .from('payment_split')
+          .update(updateData)
+          .eq('id', splitId)
+          .select();
 
-      const { error, data } = await supabase
-        .from('payment_split')
-        .update(updateData)
-        .eq('id', splitId)
-        .select();
-
-      if (error) {
-        console.error('❌ Supabase error updating payment split:', error);
-        throw error;
+        if (error) {
+          console.error('❌ Supabase error updating payment split:', error);
+          throw error;
+        }
+        console.log('✅ Payment split updated successfully:', data);
       }
-
-      console.log('✅ Payment split updated successfully:', data);
 
       // If marking as paid and not skipping QBO, create QBO commission entry (Bill or Journal Entry)
       if (paid && paidDate && !skipQboEntry) {
@@ -318,7 +324,7 @@ export const usePaymentDisbursement = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  },[userRole]);
 
   // Calculate disbursement totals
   const calculateDisbursementTotals = useCallback((
