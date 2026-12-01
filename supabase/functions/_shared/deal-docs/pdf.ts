@@ -5,8 +5,9 @@
  *    lease is never fully parsed here — classification needs the first pages and
  *    the last pages (where Dropbox Sign appends its audit trail), and quote
  *    verification needs only the cited pages. That keeps CPU inside the edge limit.
- *  - subsetPdf(): a new PDF holding only the chosen pages (pdf-lib), so the model
- *    sees signature pages as images without paying for the whole lease.
+ *  - subsetPdf(): a new PDF of chosen pages (pdf-lib). NOT used by the scan: pdf-lib
+ *    parses the whole file and blew the edge function's compute limit on the first
+ *    live run (2026-12-01, WORKER_RESOURCE_LIMIT). The scan sends the whole PDF instead.
  *  - docxText(): reused from Knowledge Capture's reader.
  *
  * References: https://github.com/unjs/unpdf , https://pdf-lib.js.org/docs/api/classes/pdfdocument

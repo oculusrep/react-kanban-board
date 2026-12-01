@@ -2,12 +2,17 @@
  * deal-docs — Deal Docs audit + milestone extractor (docs/DEAL_DOCS_AUDIT.md).
  *
  * POST JSON { action, ... }:
- *   scan     { deal_id, dry_run?, force? }   classify every PDF/DOCX in the deal's Dropbox folder,
- *                                            store deal_documents + deal_doc_audit (unless dry_run)
+ *   list     { deal_id }                     folder listing only (names, sizes) — reads no file
+ *   scan     { deal_id, dry_run?, force?, max_files? }  classify new/changed PDF/DOCX files, a few per
+ *                                            call (edge CPU/memory limit); `remaining` says how many are
+ *                                            left — call again. The audit colour is written only when
+ *                                            every file has been read.
  *   extract  { deal_id, dry_run? }           payout triggers + key dates from the executed docs;
  *                                            writes extracted critical dates (never over a manual
  *                                            date), deal_milestones, and PENDING payout proposals
- *   test     { deal_id }                     scan + extract, dry run, full report (writes nothing)
+ *   test     { deal_id, offset?, max_files? } dry-run scan of one batch (writes nothing)
+ *   test_extract { deal_id, docs }           dry-run extraction from docs a caller collected via `test`
+ *                                            (service callers only; writes nothing)
  *   batch    { deal_ids?, limit?, dry_run? } scan (+extract) many deals — signed-LOI stage or later
  *   suggest_folders { deal_id }              Dropbox folder matches for a deal's name
  *   link     { path }                        4-hour temporary link to a deal file
@@ -19,7 +24,7 @@
  */
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 import { authorizeCaller } from '../_shared/caller-auth.ts';
-import { folderExists, listOpportunityFolders, OPPORTUNITIES_ROOT, temporaryLink, withinOpportunities } from '../_shared/deal-docs/dropbox.ts';
+import { folderExists, listFilesRecursive, listOpportunityFolders, OPPORTUNITIES_ROOT, temporaryLink, withinOpportunities } from '../_shared/deal-docs/dropbox.ts';
 import { type CriticalDateRow, extractDeal, type ExtractResult } from '../_shared/deal-docs/extract.ts';
 import { DEAL_DOCS_MODEL } from '../_shared/deal-docs/model.ts';
 import { type PaymentRow } from '../_shared/deal-docs/rules.ts';
@@ -54,15 +59,27 @@ Deno.serve(async (req: Request) => {
 
   try {
     switch (body.action) {
-      case 'scan': return json(await runScan(db, apiKey, body.deal_id, { dryRun: !!body.dry_run, force: !!body.force }));
+      case 'list': {
+        const { deal, folder } = await loadDeal(db, body.deal_id);
+        const files = folder ? await listFilesRecursive(folder) : null;
+        return json({ deal: deal.deal_name, folder, folder_found: !!files, files: (files ?? []).map((f) => ({ path: f.path, size: f.size, modified: f.server_modified })) });
+      }
+      case 'scan': return json(await runScan(db, apiKey, body.deal_id, { dryRun: !!body.dry_run, force: !!body.force, maxFiles: body.max_files }));
       case 'extract': {
-        const scan = await runScan(db, apiKey, body.deal_id, { dryRun: !!body.dry_run, force: false });
+        const scan = await runScan(db, apiKey, body.deal_id, { dryRun: !!body.dry_run, force: false, maxFiles: body.max_files });
+        if (scan.scan.remaining > 0) {
+          return json({ scan: summarizeScan(scan.scan), extract: null, message: `${scan.scan.remaining} file(s) still to read — call again; extraction runs once the folder is fully scanned.` });
+        }
         return json({ scan: summarizeScan(scan.scan), extract: await runExtract(db, apiKey, body.deal_id, scan.scan.docs, { dryRun: !!body.dry_run }) });
       }
       case 'test': {
-        const scan = await runScan(db, apiKey, body.deal_id, { dryRun: true, force: !!body.force });
-        const extract = scan.scan.folder_found && apiKey ? await runExtract(db, apiKey, body.deal_id, scan.scan.docs, { dryRun: true }) : null;
-        return json({ dry_run: true, deal: scan.deal, scan: scan.scan, extract });
+        const scan = await runScan(db, apiKey, body.deal_id, { dryRun: true, force: true, maxFiles: body.max_files, offset: body.offset, diagnose: !!body.diagnose });
+        return json({ dry_run: true, deal: scan.deal, scan: scan.scan });
+      }
+      case 'test_extract': {
+        if (caller.kind !== 'service') return json({ error: 'service_only' }, 403);
+        if (!Array.isArray(body.docs)) return json({ error: 'docs required' }, 400);
+        return json({ dry_run: true, extract: await runExtract(db, apiKey, body.deal_id, body.docs as ScannedDoc[], { dryRun: true }) });
       }
       case 'batch': return json(await runBatch(db, apiKey, body));
       case 'suggest_folders': return json(await suggestFolders(db, body.deal_id));
@@ -107,15 +124,20 @@ async function previousDocs(db: SupabaseClient, dealId: string): Promise<Map<str
   return m;
 }
 
-async function runScan(db: SupabaseClient, apiKey: string | null, dealId: string, o: { dryRun: boolean; force: boolean }) {
+async function runScan(db: SupabaseClient, apiKey: string | null, dealId: string, o: { dryRun: boolean; force: boolean; maxFiles?: number; offset?: number; diagnose?: boolean }) {
   const { deal, folder } = await loadDeal(db, dealId);
-  const scan = await scanDealFolder(folder, { apiKey, force: o.force, previous: o.force ? undefined : await previousDocs(db, dealId) });
+  // 3 per call by default, 4 max: 8 Word/PDF files in one call hit WORKER_RESOURCE_LIMIT on Winder.
+  const maxFiles = Math.min(Math.max(Number(o.maxFiles) || 3, 1), 4);
+  const scan = await scanDealFolder(folder, {
+    apiKey, force: o.force, maxFiles, offset: o.dryRun ? Number(o.offset) || 0 : 0, diagnoseSignatures: o.dryRun && !!o.diagnose,
+    previous: o.force ? undefined : await previousDocs(db, dealId),
+  });
   if (!o.dryRun) await persistScan(db, dealId, scan);
   return { deal: { id: deal.id, name: deal.deal_name, stage: deal.deal_stage?.label, client: deal.client?.client_name, folder }, scan };
 }
 
 function summarizeScan(s: ScanResult) {
-  return { folder: s.folder, folder_found: s.folder_found, files: s.files_scannable, audit: s.audit, model_cost_usd: s.model_cost_usd };
+  return { folder: s.folder, folder_found: s.folder_found, files: s.files_scannable, remaining: s.remaining, audit: s.remaining ? null : s.audit, model_cost_usd: s.model_cost_usd };
 }
 
 async function persistScan(db: SupabaseClient, dealId: string, s: ScanResult) {
@@ -137,8 +159,10 @@ async function persistScan(db: SupabaseClient, dealId: string, s: ScanResult) {
     const seen = new Set(s.docs.map((d) => d.dropbox_path));
     const { data: existing } = await db.from('deal_documents').select('id, dropbox_path').eq('deal_id', dealId).is('removed_at', null);
     const gone = (existing ?? []).filter((r: any) => !seen.has(r.dropbox_path)).map((r: any) => r.id);
-    if (gone.length) await db.from('deal_documents').update({ removed_at: now }).in('id', gone);
+    if (gone.length && s.remaining === 0) await db.from('deal_documents').update({ removed_at: now }).in('id', gone);
   }
+  // A partly-read folder has no honest colour yet: keep the previous audit row until it's done.
+  if (s.folder_found && s.remaining > 0) return;
   const a = s.audit;
   const { error } = await db.from('deal_doc_audit').upsert({
     deal_id: dealId,
@@ -248,7 +272,8 @@ async function persistExtract(db: SupabaseClient, dealId: string, r: ExtractResu
 // ---------------------------------------------------------------------------
 
 async function runBatch(db: SupabaseClient, apiKey: string | null, body: any) {
-  const limit = Math.min(Math.max(Number(body.limit) || 5, 1), 10);
+  // One deal per call by default: each deal's scan already uses most of an invocation's budget.
+  const limit = Math.min(Math.max(Number(body.limit) || 1, 1), 3);
   let ids: string[] = Array.isArray(body.deal_ids) ? body.deal_ids.slice(0, limit) : [];
   if (!ids.length) {
     const { data: stages } = await db.from('deal_stage').select('id, label').in('label', AUDIT_STAGES);
@@ -261,7 +286,11 @@ async function runBatch(db: SupabaseClient, apiKey: string | null, body: any) {
   const out = [];
   for (const id of ids) {
     try {
-      const s = await runScan(db, apiKey, id, { dryRun: !!body.dry_run, force: false });
+      const s = await runScan(db, apiKey, id, { dryRun: !!body.dry_run, force: false, maxFiles: body.max_files });
+      if (s.scan.remaining > 0) {
+        out.push({ deal_id: id, name: s.deal.name, status: 'IN_PROGRESS', remaining: s.scan.remaining, cost: s.scan.model_cost_usd });
+        continue;
+      }
       const e = body.extract && s.scan.folder_found && apiKey ? await runExtract(db, apiKey, id, s.scan.docs, { dryRun: !!body.dry_run }) : null;
       out.push({ deal_id: id, name: s.deal.name, status: s.scan.audit?.status ?? 'RED', summary: s.scan.audit?.summary ?? 'no folder', cost: s.scan.model_cost_usd + (e?.model_cost_usd ?? 0) });
     } catch (err) {

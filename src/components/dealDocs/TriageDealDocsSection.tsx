@@ -5,18 +5,20 @@
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type DealDocRow, fmtMoney, loadDealDocRows, STATUS_STYLE } from '../../lib/dealDocs';
+import { type DealDocRow, fmtMoney, isNotInstalled, loadDealDocRows, STATUS_STYLE } from '../../lib/dealDocs';
 
 const SHOW = 8;
 
 export default function TriageDealDocsSection() {
   const [rows, setRows] = useState<DealDocRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notInstalled, setNotInstalled] = useState(false);
   useEffect(() => {
     loadDealDocRows()
       .then((r) => setRows(r.filter((x) => x.status === 'RED' || x.status === 'YELLOW').sort((a, b) => b.expected_commission - a.expected_commission)))
-      .catch((e) => setError(e.message));
+      .catch((e) => (isNotInstalled(e) ? setNotInstalled(true) : setError(e.message)));
   }, []);
+  if (notInstalled) return null; // feature not set up in the database yet
 
   return (
     <section className="bg-white rounded border p-3 mb-4" style={{ borderColor: '#8FA9C8' }}>

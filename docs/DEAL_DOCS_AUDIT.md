@@ -1,7 +1,10 @@
 # Deal Docs audit + milestone extractor
 
-Status (2026-12-01): **built on branch `claude/deal-docs-audit-milestones-w2w903`, not deployed, migration not applied.**
-The first live run is the SBUX – Winder, GA dry run (below); nothing runs across all deals until Mike has seen it.
+Status (2026-12-01): **merged to `main`. `deal-docs` edge function deployed. Migrations NOT applied yet** (both
+production schema changes need Mike's explicit go-ahead; the agent's attempt was blocked by the permission check).
+Until `20261201131403` is applied the Deal Docs tile and triage section hide themselves, the page/tab say "not set up
+yet", and the pay-gate pre-check allows everything (missing RPC = gate not live). `ovis-mcp` and
+`process-arty-commission` are not redeployed yet — do that right after the first migration.
 
 Builds the first half of [CRITICAL_DATES_EXTRACTION_SPEC.md](CRITICAL_DATES_EXTRACTION_SPEC.md) (deal document
 registry, classification, extraction with page + quote, proposals that never move a payment date on their own),
@@ -125,3 +128,39 @@ curl -X POST "$SUPABASE_URL/functions/v1/deal-docs" -H "Authorization: Bearer <i
 1. ~~Pay gate in the database~~ — approved and built (see Part 3).
 2. Should Closed Paid deals be audited (historic cleanup) or stay out?
 3. Read-only Dropbox app: create one (see Part 1) or accept code-level read-only on the existing token?
+
+
+## First live run — SBUX - Winder, GA (2026-12-01, dry run, nothing written)
+
+Folder `/Salesforce Documents/Opportunities/SBUX - Winder, GA`: 43 files, 22 PDF/DOCX.
+
+| File | Type | Status | What the pages show |
+|---|---|---|---|
+| `_Closed/c.(CA) - Winder SBUX Commission Agreement - SIGNED.pdf` (1 p.) | Commission Agreement | not executed | Signed by Cory Cianci; **Broker: Oculus Real Estate Partners, LLC block unsigned**. No Dropbox Sign audit trail. |
+| `_Closed/c.(LOI) - Winder SBUX Letter of Intent - SIGNED.pdf` (49 p.) | LOI | not executed | Signed by Adam Updike and Cory Cianci on p.7; tenant block on the workletter exhibit (p.48) blank. No audit trail. |
+| 6 LOI drafts (.docx/.pdf), `SBUX - Commission Agreement Winder.docx` | LOI / CA | not executed | drafts |
+| 13 site plans, testfits, renderings, census, placer map, six-pack drawings | Other | — | not contract paperwork |
+
+Audit: **RED** — no lease (expected: lease not signed yet), and under the office rule neither the LOI nor the
+commission agreement counts as executed: the office's signed copies are named `c.(…) … - SIGNED.pdf` in `_Closed/`, not
+`E. …`, and neither carries a Dropbox Sign audit trail (wet ink / another signing tool).
+
+Extraction (from the commission agreement; draft, so estimates only), quotes verified on p.1:
+- Payment 1 — 50% "due upon full execution by both parties of Lease Agreement".
+- Payment 2 — 50% "due upon Lessee opening for business within the premises".
+- 3% of total rent over the initial term; paid by the Lessor (VANCOR Winder II, LLC); dated 15 May 2026.
+
+Proposals: payment 1 stays 2026-05-24 because the lease-execution anchor is `deal.estimated_execution_date`
+(2026-05-24, stale — Mike expects ~2027-01-31); payment 2 has no date (no opening date in OVIS). Both
+"estimate (unverified)". Model cost for the whole run ≈ $0.55.
+
+Engineering lessons from the run (fixed): `pdf-lib` and 8 files per call exceeded the edge function's compute limit
+(`WORKER_RESOURCE_LIMIT`) → whole-PDF model input instead of local page cutting, 3 files per call with resume, and
+files named as non-contract paperwork are classified from the name without being opened.
+
+Open questions raised by the run:
+1. **Naming convention:** Winder's signed copies use `c.(CA)` / `c.(LOI)` + "SIGNED" in `_Closed/`, not "E.". Treat
+   "SIGNED" / `_Closed/` as an executed-name equivalent, rename files, or keep "E." strict?
+2. **Signature check on non-"E." files:** today it runs only on "E." files (cost). Running it on any file named
+   SIGNED would have flagged the unsigned Oculus block on the CA automatically.
+3. Update Winder's estimated execution date to 2027-01-31 so payment 1's proposal moves?

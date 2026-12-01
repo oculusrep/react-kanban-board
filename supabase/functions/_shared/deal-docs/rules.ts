@@ -59,7 +59,7 @@ const NAME_RULES: Array<{ type: DocType; re: RegExp; subtype?: 'psa' }> = [
 ];
 
 // Not deal paperwork: a match here (and no rule above) is "Other" with confidence.
-const OTHER_RE = /\b(site plan|survey|plat|elevation|rendering|photo|aerial|flyer|brochure|demographic|traffic|w-?9|invoice|map|title commitment|environmental|phase i|esa|geotech|zoning|permit set|construction drawings?|cds?|plans?)\b/i;
+const OTHER_RE = /\b(site ?plans?|master site plan|survey|plat|elevations?|renderings?|photos?|aerial|flyer|brochure|demographics?|census|traffic|w-?9|invoice|maps?|placer|title commitment|environmental|phase i|esa|geotech|zoning|permit set|construction drawings?|cds?|plans?|test ?fit|testfit|landscape|sign drawings?|six ?pack|6 ?pack|tenant mix|tour (deck|book)|package|proforma|feas)\b|testfit/i;
 
 export function typeFromFileName(fileName: string): TypeGuess {
   const s = stem(fileName);

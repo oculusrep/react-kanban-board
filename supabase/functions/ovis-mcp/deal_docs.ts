@@ -54,7 +54,7 @@ export const DEAL_DOCS_TOOLS = [
   {
     name: 'rescan_deal_docs',
     description:
-      "Re-read the deal's Dropbox folder now: classify new or changed files, refresh the audit status and, with extract=true (default), re-extract milestones and regenerate PROPOSED payout dates. Never changes a payment date. Unchanged files are not re-read. Takes up to a couple of minutes on a big folder and costs a few cents to a dollar of model time.",
+      "Re-read the deal's Dropbox folder now: classify new or changed files, refresh the audit status and, with extract=true (default), re-extract milestones and regenerate PROPOSED payout dates. Never changes a payment date. Unchanged files are not re-read. Reads a few files per call — if it returns in_progress, call it again until done. Each call takes up to a couple of minutes and costs a few cents to a dollar of model time.",
     inputSchema: {
       type: 'object',
       properties: { deal: DEAL_ARG, extract: { type: 'boolean', default: true }, force: { type: 'boolean', default: false, description: 'Re-read every file even if unchanged.' } },
@@ -206,6 +206,9 @@ async function rescan(args: any, ctx: DealDocsCtx) {
   const { status, body } = await ctx.invoke('deal-docs', { action: extract ? 'extract' : 'scan', deal_id: deal.id, force: !!args?.force });
   if (status >= 400) throw ctx.fail(`Rescan failed (${status}): ${body?.error ?? 'unknown error'}`);
   const scan = body.scan;
+  if (scan?.remaining > 0) {
+    return { deal, in_progress: true, remaining: scan.remaining, message: `Read a batch of files; ${scan.remaining} still to read. Call rescan_deal_docs again (unchanged files are skipped).` };
+  }
   return {
     deal,
     status: scan?.audit?.status ?? null,

@@ -37,6 +37,22 @@ export interface DealDocRow {
 
 const PAGE = 1000;
 
+/** Thrown when the Deal Docs tables aren't in the database yet (migration not applied). */
+export class DealDocsNotInstalledError extends Error {
+  constructor() { super('Deal Docs is not set up in the database yet (migration 20261201131403 pending).'); }
+}
+export function isNotInstalled(e: unknown): boolean {
+  return e instanceof DealDocsNotInstalledError;
+}
+function check(error: { message: string; code?: string } | null) {
+  if (!error) return;
+  // 42P01 / PGRST205: relation missing; PGRST202 / 42883: function missing.
+  if (/42P01|PGRST205|PGRST202|42883/.test(error.code ?? '') || /does not exist|Could not find the (table|function)/i.test(error.message)) {
+    throw new DealDocsNotInstalledError();
+  }
+  throw new Error(error.message);
+}
+
 async function pageAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const out: T[] = [];
   for (let offset = 0; ; offset += PAGE) {
@@ -75,7 +91,7 @@ export async function loadDealDocRows(): Promise<DealDocRow[]> {
       supabase.from('commission_split').select('deal_id, broker:broker_id(name)').in('deal_id', c),
       supabase.from('deal_documents').select('deal_id, file_name, doc_type, executed_status, web_url, dropbox_path').in('deal_id', c).is('removed_at', null).neq('doc_type', 'Other'),
     ]);
-    for (const r of [a, p, s, f]) if (r.error) throw new Error(r.error.message);
+    for (const r of [a, p, s, f]) check(r.error);
     audits.push(...(a.data ?? []));
     payments.push(...(p.data ?? []));
     splits.push(...(s.data ?? []));
@@ -131,7 +147,7 @@ export async function loadDealDocsDetail(dealId: string) {
     supabase.from('payout_date_proposal').select('*').eq('deal_id', dealId).eq('status', 'pending').order('payment_sequence'),
     supabase.from('dropbox_mapping').select('id, dropbox_folder_path').eq('entity_type', 'deal').eq('entity_id', dealId).maybeSingle(),
   ]);
-  for (const r of [audit, docs, ms, props, mapping]) if (r.error) throw new Error(r.error.message);
+  for (const r of [audit, docs, ms, props, mapping]) check(r.error);
   return { audit: audit.data, docs: docs.data ?? [], milestones: ms.data ?? [], proposals: props.data ?? [], mapping: mapping.data };
 }
 
@@ -145,7 +161,19 @@ async function invokeDealDocs<T = any>(body: Record<string, unknown>): Promise<T
   return data as T;
 }
 
-export const rescanDeal = (dealId: string, extract = true) => invokeDealDocs({ action: extract ? 'extract' : 'scan', deal_id: dealId });
+/**
+ * Scan (and optionally extract). The function reads a few files per call (edge compute
+ * limit), so keep calling until nothing remains; extraction runs on the final call.
+ */
+export async function rescanDeal(dealId: string, extract = true, onProgress?: (remaining: number) => void) {
+  for (let i = 0; i < 30; i++) {
+    const r: any = await invokeDealDocs({ action: extract ? 'extract' : 'scan', deal_id: dealId });
+    const remaining = Number((extract ? r?.scan?.remaining : r?.remaining) ?? 0);
+    if (!remaining) return r;
+    onProgress?.(remaining);
+  }
+  throw new Error('Scan still incomplete after 30 rounds — try again.');
+}
 export const suggestFolders = (dealId: string) =>
   invokeDealDocs<{ current: string | null; current_exists: boolean; root: string; suggestions: Array<{ path: string; name: string; score: number }> }>({ action: 'suggest_folders', deal_id: dealId });
 export const temporaryLink = (path: string) => invokeDealDocs<{ link: string }>({ action: 'link', path });
@@ -173,15 +201,26 @@ export async function loadPendingProposals() {
   const { data, error } = await supabase.from('payout_date_proposal')
     .select('*, deal:deal_id(deal_name, client:client_id(client_name))')
     .eq('status', 'pending').order('created_at', { ascending: false });
-  if (error) throw new Error(error.message);
+  check(error);
   return data ?? [];
 }
 
-/** Broker-split pay gate (UI pre-check). */
-export async function payGate(dealId: string): Promise<{ allowed: boolean; status: AuditStatus | null; summary: string }> {
+/**
+ * Broker-split pay gate (UI pre-check). The database trigger is the real gate; this only
+ * avoids starting the QBO / Arty flow for a payout the database would refuse. Before the
+ * Deal Docs migrations are applied (RPC missing) or before the trigger exists
+ * (enforced = false) it allows everything, so the UI can ship ahead of the backfill.
+ */
+export async function payGate(dealId: string): Promise<{ allowed: boolean; enforced: boolean; status: AuditStatus | null; summary: string }> {
   const { data, error } = await supabase.rpc('deal_docs_pay_gate', { p_deal_id: dealId });
-  if (error) throw new Error(error.message);
-  return data as any;
+  if (error) {
+    // PGRST202 / 42883: function not deployed yet — gate not live.
+    if (/PGRST202|42883|Could not find the function|does not exist/i.test(`${error.code ?? ''} ${error.message}`)) {
+      return { allowed: true, enforced: false, status: null, summary: '' };
+    }
+    throw new Error(error.message);
+  }
+  return { enforced: true, ...(data as any) };
 }
 
 export const STATUS_STYLE: Record<RowStatus, { fg: string; bg: string; border: string; label: string }> = {

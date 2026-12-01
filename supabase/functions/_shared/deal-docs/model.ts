@@ -159,7 +159,7 @@ export async function classifyAndCheckSignatures(
   if (input.pdfSubset) content.push(pdfBlock(input.pdfSubset));
   const mapping = input.originalPages?.length
     ? `The PDF above holds ${input.originalPages.length} of the original ${input.totalPages} pages. In order, they are original pages: ${input.originalPages.join(', ')}.`
-    : '';
+    : input.pdfSubset ? `The PDF above is the whole document (${input.totalPages ?? '?'} pages). Signature pages are usually near the end, before the exhibits; a Dropbox Sign audit trail, if any, is the last page.` : '';
   content.push({
     type: 'text',
     text: [`File name: ${input.fileName}`, mapping, input.text ? `Document text (Word file, no page numbers — use page 1):\n${input.text.slice(0, 20000)}` : '']

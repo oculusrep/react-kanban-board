@@ -5,12 +5,17 @@
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { fmtMoney, loadDealDocRows, STATUS_STYLE, tileCounts, type TileCounts } from '../../lib/dealDocs';
+import { fmtMoney, isNotInstalled, loadDealDocRows, STATUS_STYLE, tileCounts, type TileCounts } from '../../lib/dealDocs';
 
 export default function DealDocsTile() {
   const [c, setC] = useState<TileCounts | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { loadDealDocRows().then((r) => setC(tileCounts(r))).catch((e) => setError(e.message)); }, []);
+  const [notInstalled, setNotInstalled] = useState(false);
+  useEffect(() => {
+    loadDealDocRows().then((r) => setC(tileCounts(r)))
+      .catch((e) => (isNotInstalled(e) ? setNotInstalled(true) : setError(e.message)));
+  }, []);
+  if (notInstalled) return null; // feature not set up in the database yet
 
   return (
     <div className="bg-white rounded border p-3" style={{ borderColor: '#8FA9C8' }}>

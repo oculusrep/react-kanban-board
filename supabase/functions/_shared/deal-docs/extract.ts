@@ -84,7 +84,8 @@ export interface ExtractResult {
 
 /** Executed first, then needs-review, then the newest draft. */
 export function pickDocsForExtraction(docs: ScannedDoc[]): ScannedDoc[] {
-  const rank = (d: ScannedDoc) => (d.executed_status === 'executed' ? 0 : d.executed_status === 'needs_review' ? 1 : 2);
+  // Executed, then needs-review, then a file named as signed/executed, then the newest draft.
+  const rank = (d: ScannedDoc) => (d.executed_status === 'executed' ? 0 : d.executed_status === 'needs_review' ? 1 : /\b(signed|executed|fully executed)\b/i.test(d.file_name) ? 2 : 3);
   const best = (type: string) => docs
     .filter((d) => d.doc_type === type && !d.error)
     .sort((a, b) => rank(a) - rank(b) || b.server_modified.localeCompare(a.server_modified))[0];

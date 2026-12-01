@@ -259,16 +259,17 @@ serve(async (req) => {
     // payment_split enforces it again at step 5; checking here keeps a refused payout
     // from leaving QBO entries behind with an unpaid split.
     // ========================================================================
-    const { data: docAudit } = await supabase
-      .from('deal_doc_audit').select('status, summary').eq('deal_id', deal?.id).maybeSingle();
-    const docsGreen = docAudit?.status === 'GREEN';
-    const docsReason = !docAudit
-      ? 'deal documents have not been audited yet (run a Deal Docs scan)'
-      : `Deal Docs ${docAudit.status}. ${docAudit.summary ?? ''}`.trim();
+    // deal_docs_pay_gate says whether the trigger is live ('enforced'); missing RPC = not deployed yet.
+    const { data: gate, error: gateErr } = await supabase.rpc('deal_docs_pay_gate', { p_deal_id: deal?.id });
+    const docsGreen = !!gateErr || gate?.allowed === true;
+    const docsReason = gate?.status
+      ? `Deal Docs ${gate.status}. ${gate.summary ?? ''}`.trim()
+      : 'deal documents have not been audited yet (run a Deal Docs scan)';
+    if (gateErr) console.warn('[ProcessArtyCommission] deal_docs_pay_gate unavailable — gate not deployed:', gateErr.message);
     const overrideReason = (request.deal_docs_override_reason ?? '').trim();
     if (!request.preview_only && !docsGreen && overrideReason.length < 3) {
       return new Response(
-        JSON.stringify({ success: false, error: `DEAL_DOCS_GATE: ${dealName} — ${docsReason}`, deal_docs_gate: { allowed: false, status: docAudit?.status ?? null, summary: docsReason } }),
+        JSON.stringify({ success: false, error: `DEAL_DOCS_GATE: ${dealName} — ${docsReason}`, deal_docs_gate: { allowed: false, status: gate?.status ?? null, summary: docsReason } }),
         { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }

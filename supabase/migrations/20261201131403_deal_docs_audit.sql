@@ -269,7 +269,9 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
--- RPC: may this deal's broker splits be marked paid? (UI pre-check; admin can override.)
+-- RPC: may this deal's broker splits be marked paid? (UI / server pre-check; admin can override.)
+-- 'enforced' is true only once the payment_split trigger (migration 20261201135239) exists;
+-- until then every deal is allowed, so shipping the UI ahead of the backfill blocks nothing.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.deal_docs_pay_gate(p_deal_id uuid)
 RETURNS jsonb
@@ -278,13 +280,20 @@ STABLE
 SECURITY INVOKER
 SET search_path = public
 AS $$
+  WITH g AS (
+    SELECT EXISTS (SELECT 1 FROM pg_trigger t
+                    WHERE t.tgrelid = 'public.payment_split'::regclass
+                      AND t.tgname = 'payment_split_deal_docs_gate' AND t.tgenabled <> 'D') AS enforced
+  )
   SELECT coalesce(
-    (SELECT jsonb_build_object('allowed', a.status = 'GREEN', 'status', a.status, 'summary', a.summary,
+    (SELECT jsonb_build_object('allowed', a.status = 'GREEN' OR NOT g.enforced, 'enforced', g.enforced,
+                               'status', a.status, 'summary', a.summary,
                                'missing', a.missing, 'review', a.review, 'scanned_at', a.scanned_at)
        FROM public.deal_doc_audit a WHERE a.deal_id = p_deal_id),
-    jsonb_build_object('allowed', false, 'status', NULL, 'summary',
+    jsonb_build_object('allowed', NOT g.enforced, 'enforced', g.enforced, 'status', NULL, 'summary',
                        'Deal documents have not been audited yet — run a Deal Docs scan first.',
-                       'missing', '[]'::jsonb, 'review', '[]'::jsonb, 'scanned_at', NULL));
+                       'missing', '[]'::jsonb, 'review', '[]'::jsonb, 'scanned_at', NULL))
+  FROM g;
 $$;
 
 -- ---------------------------------------------------------------------------
