@@ -185,7 +185,9 @@ export async function classifyAndCheckSignatures(
 
 const MILESTONE_ENUM = [...MILESTONE_KEYS, 'other'];
 
-const EXTRACT_SYSTEM = `You extract payment triggers and key dates from an executed commercial real estate document (a broker commission agreement, a lease, a purchase agreement, or an amendment) for a brokerage's cash forecast.
+const EXTRACT_SYSTEM = `You extract payment triggers and key dates from an executed commercial real estate document (a broker commission agreement, a lease, a purchase agreement, an amendment, or — when no lease is signed yet — the signed letter of intent) for a brokerage's cash forecast.
+
+For an LOI, extract the deal terms it proposes for the lease: contingency / due-diligence / permit periods and what starts them, landlord delivery, rent commencement rules, opening deadlines, and any broker commission terms. LOI dates are usually relative ("90 days after lease execution"); record them as rules with anchor + offset_days.
 
 Rules:
 - Every item must carry the page number where it appears and a VERBATIM quote of the sentence that states it (copy the words exactly; it will be string-matched against the page). Quote 15–60 words. No paraphrase, no ellipses inside the quote.

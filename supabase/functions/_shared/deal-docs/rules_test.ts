@@ -32,6 +32,9 @@ Deno.test('filename type precedence', () => {
   assertEquals(typeFromFileName('Winder PSA executed.pdf').subtype, 'psa');
   assertEquals(typeFromFileName('Winder Site Plan.pdf').type, 'Other');
   assertEquals(typeFromFileName('Scan_0042.pdf').type, null);
+  assertEquals(typeFromFileName('FULLY EXECUTED Guaranty of Lease - Prudential.pdf').type, 'Other');
+  assertEquals(typeFromFileName('Application for a New Lease 2025 (1).pdf').type, 'Other');
+  assertEquals(typeFromFileName('r.Invoice_1704_from_Oculus_Real_Estate_Partners_LLC.pdf').type, 'Other');
 });
 
 Deno.test('decideType: filename confirmed by title', () => {

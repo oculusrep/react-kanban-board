@@ -68,8 +68,13 @@ const NAME_RULES: Array<{ type: DocType; re: RegExp; subtype?: 'psa' }> = [
 // Not deal paperwork: a match here (and no rule above) is "Other" with confidence.
 const OTHER_RE = /\b(site ?plans?|master site plan|survey|plat|elevations?|renderings?|photos?|aerial|flyer|brochure|demographics?|census|traffic|w-?9|invoice|maps?|placer|title commitment|environmental|phase i|esa|geotech|zoning|permit set|construction drawings?|cds?|plans?|test ?fit|testfit|landscape|sign drawings?|six ?pack|6 ?pack|tenant mix|tour (deck|book)|package|proforma|feas)\b|testfit/i;
 
+// Lease-adjacent paperwork that names the lease but isn't it: checked before the contract words.
+const NOT_THE_CONTRACT_RE = /(guarant(y|ee|or)|application|invoice|estoppel|snda|subordination|memorandum of lease|notice of lease|w-?9|certificate of insurance|\bcoi\b)/i;
+
 export function typeFromFileName(fileName: string): TypeGuess {
   const s = stem(fileName);
+  const nc = s.match(NOT_THE_CONTRACT_RE);
+  if (nc) return { type: 'Other', subtype: null, reason: `filename contains "${nc[0]}" (not the contract itself)` };
   for (const r of NAME_RULES) {
     const m = s.match(r.re);
     if (m) return { type: r.type, subtype: r.subtype ?? null, reason: `filename contains "${m[0]}"` };
@@ -535,7 +540,7 @@ export function proposePayoutDates(payments: PaymentRow[], triggers: PayoutTrigg
     }
     const date = addDays(m.date, t.lag_days);
     const solid = t.from_executed_doc && (m.basis === 'manual' || m.basis === 'extracted');
-    if (!t.from_executed_doc) reasons.push('trigger read from an unexecuted draft');
+    if (!t.from_executed_doc) reasons.push('trigger not read from an executed commission agreement or lease');
     if (m.basis === 'derived') reasons.push(`milestone date is computed: ${m.source}`);
     if (m.basis === 'deal_field') reasons.push(`milestone date is the deal's own estimate (${m.source})`);
     return base(p, t.trigger, t.trigger_text, date, m.source, solid ? 'milestone-based' : 'estimate (unverified)', reasons);
