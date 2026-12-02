@@ -10,6 +10,7 @@ const NO_AUDIT: AuditTrail = { present: false, provider: null, document_id: null
 Deno.test('E. prefix', () => {
   assert(hasExecutedPrefix('E. SBUX Winder Commission Agreement.pdf'));
   assert(hasExecutedPrefix('E.SBUX Winder LOI.pdf'));
+  assert(hasExecutedPrefix('e.(CA) - Winder Commission Agreement.pdf'));
   assert(!hasExecutedPrefix('SBUX Winder E. LOI.pdf'));
   assert(!hasExecutedPrefix('Executive summary.pdf'));
 });

@@ -27,8 +27,8 @@ import { authorizeCaller } from '../_shared/caller-auth.ts';
 import { folderExists, listFilesRecursive, listOpportunityFolders, OPPORTUNITIES_ROOT, temporaryLink, withinOpportunities } from '../_shared/deal-docs/dropbox.ts';
 import { type CriticalDateRow, extractDeal, type ExtractResult } from '../_shared/deal-docs/extract.ts';
 import { DEAL_DOCS_MODEL } from '../_shared/deal-docs/model.ts';
-import { type PaymentRow } from '../_shared/deal-docs/rules.ts';
-import { type ScannedDoc, scanDealFolder, type ScanResult } from '../_shared/deal-docs/scan.ts';
+import { type PaymentRow, typeFromFileName } from '../_shared/deal-docs/rules.ts';
+import { READING_MARKER, type ScannedDoc, scanDealFolder, type ScanResult } from '../_shared/deal-docs/scan.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -131,6 +131,20 @@ async function runScan(db: SupabaseClient, apiKey: string | null, dealId: string
   const scan = await scanDealFolder(folder, {
     apiKey, force: o.force, maxFiles, offset: o.dryRun ? Number(o.offset) || 0 : 0, diagnoseSignatures: o.dryRun && !!o.diagnose,
     previous: o.force ? undefined : await previousDocs(db, dealId),
+    // Persisted scans checkpoint each file, so one file that kills the worker can't block the deal.
+    ...(o.dryRun ? {} : {
+      beforeRead: async (f) => {
+        const t = typeFromFileName(f.name);
+        await db.from('deal_documents').upsert({
+          deal_id: dealId, dropbox_path: f.path, file_name: f.name, content_hash: f.content_hash, size_bytes: f.size,
+          doc_type: t.type ?? 'Other', executed_status: 'not_executed', scan_error: `${READING_MARKER} ${new Date().toISOString()}`,
+          last_scanned: new Date().toISOString(), removed_at: null,
+        }, { onConflict: 'deal_id,dropbox_path' });
+      },
+      afterRead: async (d) => {
+        await db.from('deal_documents').upsert(docRow(dealId, d, new Date().toISOString()), { onConflict: 'deal_id,dropbox_path' });
+      },
+    }),
   });
   if (!o.dryRun) await persistScan(db, dealId, scan);
   return { deal: { id: deal.id, name: deal.deal_name, stage: deal.deal_stage?.label, client: deal.client?.client_name, folder }, scan };
@@ -138,6 +152,17 @@ async function runScan(db: SupabaseClient, apiKey: string | null, dealId: string
 
 function summarizeScan(s: ScanResult) {
   return { folder: s.folder, folder_found: s.folder_found, files: s.files_scannable, remaining: s.remaining, audit: s.remaining ? null : s.audit, model_cost_usd: s.model_cost_usd };
+}
+
+function docRow(dealId: string, d: ScannedDoc, now: string) {
+  return {
+    deal_id: dealId, dropbox_path: d.dropbox_path, file_name: d.file_name, dropbox_rev: d.dropbox_rev, content_hash: d.content_hash,
+    size_bytes: d.size_bytes, server_modified: d.server_modified || null, page_count: d.page_count, doc_type: d.doc_type,
+    doc_subtype: d.doc_subtype, confidence: d.confidence, type_method: d.type_method, executed_status: d.executed_status,
+    status_reasons: d.status_reasons, has_e_prefix: d.has_e_prefix, signers: d.signers, signed_date: d.signed_date,
+    signed_date_source: d.signed_date_source, audit_trail: d.audit_trail, signature_check: d.signature_check,
+    model_used: d.model_used, web_url: d.web_url, scan_error: d.error, last_scanned: now, removed_at: null,
+  };
 }
 
 async function persistScan(db: SupabaseClient, dealId: string, s: ScanResult) {

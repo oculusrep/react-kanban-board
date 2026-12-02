@@ -37,11 +37,12 @@ export function isScannable(name: string): boolean {
 
 /** "E. SBUX Winder Commission Agreement.pdf" → true. "E.SBUX…" also counts. */
 export function hasExecutedPrefix(fileName: string): boolean {
-  return /^E\.\s*\S/.test(fileName.trim());
+  // Either case: the office convention is "e." (Mike, 2026-12-02); "E." is also used.
+  return /^e\.\s*\S/i.test(fileName.trim());
 }
 
 function stem(fileName: string): string {
-  return fileName.trim().replace(/^E\.\s*/, '').replace(/\.[a-z0-9]{2,5}$/i, '');
+  return fileName.trim().replace(/^e\.\s*/i, '').replace(/\.[a-z0-9]{2,5}$/i, '');
 }
 
 // ---------------------------------------------------------------------------
