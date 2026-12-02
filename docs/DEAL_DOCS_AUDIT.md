@@ -188,3 +188,22 @@ Open questions raised by the run:
 - 2026-12-02: Word drafts hidden. Winder rescanned: 15 PDFs listed (7 Word rows kept as history with `removed_at`);
   summary now "Missing: LOI (2 unexecuted versions only), Lease (no file found), Commission Agreement (1 unexecuted
   version only)."
+
+## Backfill — 2026-12-02 (scan only, no extraction)
+
+43 deals (At Lease/PSA, Under Contract / Contingent, Booked, Executed Payable): **41 RED, 2 YELLOW, 0 GREEN.**
+Expected unpaid commission: $666,482 on RED, $94,093 on YELLOW. Scan cost ≈ $6.40 total over all passes.
+
+- Required docs missing (no executed or reviewable copy): Lease on 36 deals, Commission Agreement on 34, LOI on 33.
+- 10 files pass as executed; 18 "e." files need review.
+- Fixed during the run:
+  - The prefix check accepted only capital "E."; the office convention is lowercase "e." → now case-insensitive.
+  - 8 deals stalled on one PDF that exceeds the edge function's compute limit. Each file is now checkpointed before
+    it's read; a file that kills the worker is skipped next time as "could not be read automatically" (needs review
+    if it's a contract or "e."). 8 such files.
+- Patterns behind the RED/YELLOW (for cleanup):
+  - Signed copies named `c.(…)`, `FE …`, `s.…` or with no prefix (e.g. 12 `c.` files in `_Closed/`).
+  - Verified "e." PDFs not in `_Closed/` (6) → needs review as misfiled.
+  - The signature check counts blank blocks on exhibits (workletter, ACH form, notice of lease, option form) as
+    unsigned, which marks otherwise-executed LOIs/leases "some unsigned". Open item: restrict it to the main execution
+    blocks.

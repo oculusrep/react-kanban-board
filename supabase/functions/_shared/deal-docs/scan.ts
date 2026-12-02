@@ -70,7 +70,14 @@ export interface ScanResult {
   model_cost_usd: number;
 }
 
+/** Marker written to deal_documents.scan_error just before a file is read. */
+export const READING_MARKER = 'reading started';
+
 export interface ScanOptions {
+  /** Persisted scans: called before / after each file read, so a file that kills the worker
+   *  (compute limit) is left with READING_MARKER and skipped as unreadable on the next call. */
+  beforeRead?: (f: DropboxFile) => Promise<void>;
+  afterRead?: (d: ScannedDoc) => Promise<void>;
   apiKey: string | null;      // null = no model calls (dry rules only)
   force?: boolean;
   /** Diagnostics: also run the model signature check on non-"E." contract files. Never changes status. */
@@ -92,8 +99,13 @@ export async function scanDealFolder(folder: string | null, opts: ScanOptions): 
   const toRead: DropboxFile[] = [];
   for (const f of [...scannable].sort((a, b) => a.path.localeCompare(b.path))) {
     const prev = opts.previous?.get(f.path);
-    if (prev && !opts.force && prev.content_hash && prev.content_hash === f.content_hash && !prev.error) {
-      docs.push({ ...prev, file_name: f.name, dropbox_rev: f.rev, server_modified: f.server_modified, reused: true });
+    const sameFile = !!prev && !!prev.content_hash && prev.content_hash === f.content_hash;
+    // Re-read when the prefix verdict changed (e.g. the e./E. case rule), since the signature check depends on it.
+    if (sameFile && !opts.force && !prev!.error && prev!.has_e_prefix === hasExecutedPrefix(f.name)) {
+      docs.push({ ...prev!, file_name: f.name, dropbox_rev: f.rev, server_modified: f.server_modified, reused: true });
+    } else if (sameFile && (prev!.error ?? '').startsWith(READING_MARKER)) {
+      // The last attempt to read this exact file never finished: the worker died on it.
+      docs.push(unreadableDoc(f, 'could not be read automatically — the file is too large or complex for the server; open it to check'));
     } else {
       toRead.push(f);
     }
@@ -104,7 +116,12 @@ export async function scanDealFolder(folder: string | null, opts: ScanOptions): 
   const start = Math.max(0, opts.offset ?? 0);
   const batch = toRead.slice(start, start + Math.max(1, opts.maxFiles ?? DEFAULT_MAX_FILES));
   // One at a time: memory (whole files in RAM) and CPU (pdf.js) are both per-invocation limits.
-  for (const f of batch) docs.push(await scanFile(f, opts.apiKey, !!opts.diagnoseSignatures));
+  for (const f of batch) {
+    await opts.beforeRead?.(f);
+    const d = await scanFile(f, opts.apiKey, !!opts.diagnoseSignatures);
+    await opts.afterRead?.(d);
+    docs.push(d);
+  }
   const remaining = toRead.length - start - batch.length;
   docs.sort((a, b) => a.dropbox_path.localeCompare(b.dropbox_path));
   return {
@@ -118,6 +135,20 @@ export async function scanDealFolder(folder: string | null, opts: ScanOptions): 
     audit: auditDeal(docs.map((d) => ({ doc_type: d.doc_type, executed_status: d.executed_status, file_name: d.file_name, dropbox_path: d.dropbox_path, confidence: d.confidence }))),
     // NB: when remaining > 0 this audit covers only the files read so far; callers say so.
     model_cost_usd: +docs.filter((d) => !d.reused).reduce((s, d) => s + d.model_cost_usd, 0).toFixed(4),
+  };
+}
+
+/** A file the server can't read: typed from its name, never executed; an "E." file is flagged. */
+export function unreadableDoc(f: DropboxFile, reason: string): ScannedDoc {
+  const t = typeFromFileName(f.name);
+  const e = hasExecutedPrefix(f.name);
+  return {
+    dropbox_path: f.path, file_name: f.name, dropbox_rev: f.rev, content_hash: f.content_hash, size_bytes: f.size,
+    server_modified: f.server_modified, page_count: null, doc_type: t.type ?? 'Other', doc_subtype: t.subtype, confidence: t.type ? 0.75 : 0.5,
+    type_method: 'filename', executed_status: e || (t.type && t.type !== 'Other') ? 'needs_review' : 'not_executed',
+    status_reasons: [reason, t.reason], has_e_prefix: e, signers: [], signed_date: null, signed_date_source: null,
+    audit_trail: null, signature_check: null, model_used: null, model_cost_usd: 0, web_url: webUrl(f.path),
+    error: 'unreadable', reused: false,
   };
 }
 
