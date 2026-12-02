@@ -33,7 +33,8 @@
  *
  * Deal Docs (deal_docs.ts, docs/DEAL_DOCS_AUDIT.md): get_deal_docs, get_deal_milestones, list_doc_audit,
  * rescan_deal_docs (calls the deal-docs function), approve_payout_dates (WRITE, admin-only, through the
- * approve_payout_date_proposals RPC; only after Mike approves specific proposals).
+ * approve_payout_date_proposals RPC; only after Mike approves specific proposals), set_payout_dates (WRITE, admin-only,
+ * set_payout_dates RPC: hand-set estimated payout dates, logged in payout_date_change).
  *
  * Intel (same module, docs/KNOWLEDGE_CAPTURE.md): log_intel_note files through
  * ovis-knowledge-capture's own `file` action and so needs an OAuth caller — it
@@ -64,7 +65,7 @@ import { CASH_TOOLS, toolGetCashPosition } from './cash_position.ts';
 import { SITE_RESEARCH_TOOL_IMPLS, SITE_RESEARCH_TOOLS } from './site_research.ts';
 import { DEAL_DOCS_TOOL_IMPLS, DEAL_DOCS_TOOLS } from './deal_docs.ts';
 
-const SERVER_INFO = { name: 'ovis-mcp', version: '0.9.0' };
+const SERVER_INFO = { name: 'ovis-mcp', version: '0.10.0' };
 
 /** Link that opens a listing's review panel in OVIS (timeline, sources, conflicts, comp). */
 const OVIS_ORIGIN = 'https://ovis.oculusrep.com';

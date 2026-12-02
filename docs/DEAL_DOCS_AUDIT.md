@@ -237,3 +237,21 @@ Expected unpaid commission: $666,482 on RED, $94,093 on YELLOW. Scan cost ≈ $6
   December 2027; Exhibit S landlord schedule. From the commission agreement — 50% within 30 days after lease execution
   + all contingencies + construction start + invoice + owner payment; 50% within 30 days after opening + rent
   commencement. No payout date can be computed yet (no contingency or rent-commencement date).
+
+## Manual payout dates — `set_payout_dates` (2026-12-02)
+
+For when Mike says when he expects to be paid and no milestone-based proposal exists.
+
+- **MCP tool** `set_payout_dates(deal, changes[{payment_sequence, date, note?}], confirm=true)` — admin only (OAuth caller
+  must pass `is_admin()`; the static token acts for the owner). Reads back before/after per payment.
+- **RPC** `set_payout_dates(p_deal_id, p_changes, p_acted_by, p_via)` (migration `20261202125311`, applied and recorded):
+  sets `payment.payment_date_estimated` and `payment_date_source = 'broker_override'` only — never amounts,
+  probability, received status or `payment_date_auto_calculated`. Refuses a received payment. All-or-nothing.
+- **History**: `payout_date_change` (old/new date and source, note, who, via, when). Also `mcp_audit_log`.
+- **Never silently overwritten**: OVIS's velocity recalculation leaves non-`auto` payments alone (verified); a later
+  milestone-based proposal still appears for approval with the reason "approving replaces the date set by hand"; a
+  pending proposal for the same payment is re-based on the new date so it stays approvable instead of going stale.
+- **Cash position**: `get_cash_position` reads `payment` live on every call (no cache) — verified after the seed.
+- **Seed applied** (via the RPC, acting for Mike, `via = 'seed'`): SBUX - Winder, GA — payment 1 2026-05-24 → 2027-05-31
+  ("Lease est. 2027-01-31 + 120-day permit contingency"); payment 2 2026-11-20 → 2027-10-28 ("Opening est. +150 days
+  after contingency removal").
