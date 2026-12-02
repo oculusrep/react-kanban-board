@@ -20,9 +20,15 @@ export type AuditColor = 'GREEN' | 'YELLOW' | 'RED';
 
 export const REQUIRED_TYPES: DocType[] = ['LOI', 'Lease', 'Commission Agreement'];
 
-/** Files the scan reads. Everything else in the folder is ignored. */
+/**
+ * Files the scan lists. Office rule (Mike, 2026-12-01): executed copies are PDFs, so Word
+ * drafts are left out of the list and the counts entirely. One exception: an "E."-prefixed
+ * Word file is kept so it gets flagged (a misnamed draft or an executed copy saved as Word).
+ */
 export function isScannable(name: string): boolean {
-  return /\.(pdf|docx)$/i.test(name) && !name.startsWith('~$');
+  if (name.startsWith('~$')) return false;
+  if (/\.pdf$/i.test(name)) return true;
+  return /\.docx?$/i.test(name) && hasExecutedPrefix(name);
 }
 
 // ---------------------------------------------------------------------------

@@ -41,8 +41,9 @@ before any broker/agent split is paid.
 
 **Office naming rules (Mike, 2026-12-01):**
 - Executed LOI / lease / commission agreement are **PDFs named `E. …` and filed in the deal's `_Closed/` folder.**
-- Word files are drafts. They are classified from the file name and **never opened**; an `E.` Word file is flagged
-  needs_review ("executed copies must be PDF"). Extraction reads PDFs only.
+- Word files are drafts: **left out of the document list and the counts entirely** (2026-12-02). Exception: an `E.`
+  Word file is listed and flagged needs_review ("executed copies must be PDF"). Word files are never opened.
+  Extraction reads PDFs only.
 - "SIGNED" (or "c.") in a file name means nothing. A verified `E.` PDF outside `_Closed/` is needs_review (misfiled).
 - The model signature check runs only on `E.` PDFs with no completed Dropbox Sign audit trail.
 
@@ -183,3 +184,7 @@ Open questions raised by the run:
   refreshed `payment_date_auto_calculated` (2027-01-31 / 2027-07-30); `payment_date_estimated` stayed 2026-05-24 /
   2026-11-20 (source `auto`).
 - Bug found and fixed on the first saved run: a bulk upsert mixing new and unchanged files NULLed `last_scanned`.
+
+- 2026-12-02: Word drafts hidden. Winder rescanned: 15 PDFs listed (7 Word rows kept as history with `removed_at`);
+  summary now "Missing: LOI (2 unexecuted versions only), Lease (no file found), Commission Agreement (1 unexecuted
+  version only)."

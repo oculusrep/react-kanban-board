@@ -1,6 +1,6 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import {
-  addDays, auditDeal, decideExecutedStatus, decideType, easternDate, hasExecutedPrefix,
+  addDays, auditDeal, isScannable, decideExecutedStatus, decideType, easternDate, hasExecutedPrefix,
   parseDropboxSignAudit, proposePayoutDates, quoteOnPage, resolveMilestones, typeFromFileName,
   type AuditTrail,
 } from './rules.ts';
@@ -12,6 +12,15 @@ Deno.test('E. prefix', () => {
   assert(hasExecutedPrefix('E.SBUX Winder LOI.pdf'));
   assert(!hasExecutedPrefix('SBUX Winder E. LOI.pdf'));
   assert(!hasExecutedPrefix('Executive summary.pdf'));
+});
+
+Deno.test('only PDFs are scanned; Word only when named E.', () => {
+  assert(isScannable('E. Lease.pdf'));
+  assert(isScannable('Lease draft.PDF'));
+  assert(!isScannable('Winder LOI - FINAL CLEAN.docx'));
+  assert(isScannable('E. Commission Agreement.docx'));
+  assert(!isScannable('~$Lease.docx'));
+  assert(!isScannable('Site plan.png'));
 });
 
 Deno.test('filename type precedence', () => {
