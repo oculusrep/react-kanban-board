@@ -136,7 +136,7 @@ export default function DealDocsPanel({ objectId: dealId, onChanged }: Props) {
                   {m.kind === 'payout_trigger' ? `: ${m.percent != null ? `${Number(m.percent)}%` : ''}${m.amount != null ? ` ${fmtMoney(Number(m.amount))}` : ''} at ${m.milestone.replace(/_/g, ' ')}${m.lag_days ? ` + ${m.lag_days} days` : ''}` : m.date ? `: ${fmtDate(m.date)}` : m.rule ? `: ${m.rule}` : ''}
                   {m.trigger_description && m.kind === 'key_date' ? ` (starts: ${m.trigger_description})` : ''}
                 </div>
-                <div style={{ color: STEEL }}>“{m.quote}” — {m.deal_documents?.file_name} p.{m.page}{m.quote_verified ? '' : ' · quote not verifiable (scan)'}{m.from_executed_doc ? '' : ' · from an unexecuted draft'}</div>
+                <div style={{ color: STEEL }}>“{m.quote}” — {m.deal_documents?.file_name} p.{m.page}{m.quote_verified ? '' : ' · quote not verifiable (scan)'}{m.deal_documents?.doc_type === 'LOI' ? ' · from the LOI — estimate until the lease is executed' : m.from_executed_doc ? '' : ' · not from an executed document'}</div>
                 {m.conflict && <div style={{ color: TERRA }}>⚠ {m.conflict}</div>}
               </li>
             ))}

@@ -220,3 +220,20 @@ Expected unpaid commission: $666,482 on RED, $94,093 on YELLOW. Scan cost ≈ $6
   (blank exhibit lines ignored). Remaining review causes: 7 signed but not in `_Closed/`, 6 with no signed execution
   page found (mostly scans with no text layer — worth a manual look), 1 "in-progress" LOI with no signatures,
   1 lease unreadable (Ellianos - Hinesville, crashed twice).
+
+### Lease-terms source and LOI fallback — 2026-12-02
+
+- **Lease terms come from an executed lease only** (or an "e." lease needing review). Lease draft PDFs are no longer a
+  source. The 68 unexecuted "Lease" PDFs found by the backfill are mostly redlines / Litera compares in `_LEASE/`
+  sub-folders (Word drafts saved to PDF), signed copies not named "e." (`FULLY EXECUTED …`, `Signed_Lease…`,
+  `Exec. Lease…`, `_CLOSED/c.(LEASE)…` — 10 sit in `_Closed/`), and a few that aren't the lease (guaranty, lease
+  application, an invoice). File names with guaranty / application / invoice / estoppel / SNDA / memorandum or notice
+  of lease are now typed Other.
+- **No executed lease → the executed (or "e.") LOI** is read instead. Its terms are estimates: never written to critical
+  dates, never "milestone-based", labelled "from the LOI — estimate until the lease is executed". Once an executed lease
+  exists the LOI is not read.
+- Dry run, SBUX - Dallas - Villa Rica Hwy: from the LOI — permit submittal within 120 days after the later of lease
+  execution and receipt of Landlord's permitted plans; permit contingency 120 days after submittal; delivery
+  December 2027; Exhibit S landlord schedule. From the commission agreement — 50% within 30 days after lease execution
+  + all contingencies + construction start + invoice + owner payment; 50% within 30 days after opening + rent
+  commencement. No payout date can be computed yet (no contingency or rent-commencement date).

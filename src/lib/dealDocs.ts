@@ -143,7 +143,7 @@ export async function loadDealDocsDetail(dealId: string) {
   const [audit, docs, ms, props, mapping] = await Promise.all([
     supabase.from('deal_doc_audit').select('*').eq('deal_id', dealId).maybeSingle(),
     supabase.from('deal_documents').select('*').eq('deal_id', dealId).is('removed_at', null).order('doc_type').order('file_name'),
-    supabase.from('deal_milestones').select('*, deal_documents:document_id(file_name, web_url)').eq('deal_id', dealId).order('kind').order('installment'),
+    supabase.from('deal_milestones').select('*, deal_documents:document_id(file_name, web_url, doc_type)').eq('deal_id', dealId).order('kind').order('installment'),
     supabase.from('payout_date_proposal').select('*').eq('deal_id', dealId).eq('status', 'pending').order('payment_sequence'),
     supabase.from('dropbox_mapping').select('id, dropbox_folder_path').eq('entity_type', 'deal').eq('entity_id', dealId).maybeSingle(),
   ]);

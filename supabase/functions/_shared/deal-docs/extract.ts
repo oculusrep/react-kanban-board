@@ -82,19 +82,31 @@ export interface ExtractResult {
   model_cost_usd: number;
 }
 
-/** Executed first, then needs-review, then the newest draft. */
+/**
+ * Which PDFs to read (Word is never opened; "signed" in a name means nothing):
+ *  - Commission agreement: executed, else "e." needing review, else the newest PDF (estimate).
+ *  - Lease terms: an executed (or "e." needing review) lease ONLY. Lease draft PDFs — redlines,
+ *    Litera compares, LL/TT turns — are not a source (Mike, 2026-12-02).
+ *  - No such lease → the executed (or "e." needing review) LOI as a fallback. Everything read
+ *    from it is an estimate: never written to critical dates, never "milestone-based". Once an
+ *    executed lease exists, the LOI is no longer read and the lease's terms replace it.
+ *  - Executed amendments (up to 2).
+ */
 export function pickDocsForExtraction(docs: ScannedDoc[]): ScannedDoc[] {
-  // Executed, then needs-review, then the newest draft. "Signed" in a name means nothing.
   const rank = (d: ScannedDoc) => (d.executed_status === 'executed' ? 0 : d.executed_status === 'needs_review' ? 1 : 2);
-  const best = (type: string) => docs
-    // PDFs only: Word files are never opened (office rule: executed copies are PDF).
+  const pdfs = (type: string) => docs
     .filter((d) => d.doc_type === type && !d.error && /\.pdf$/i.test(d.file_name))
-    .sort((a, b) => rank(a) - rank(b) || b.server_modified.localeCompare(a.server_modified))[0];
+    .sort((a, b) => rank(a) - rank(b) || b.server_modified.localeCompare(a.server_modified));
+  const signedOrE = (d: ScannedDoc) => d.executed_status === 'executed' || (d.executed_status === 'needs_review' && d.has_e_prefix);
   const out: ScannedDoc[] = [];
-  const ca = best('Commission Agreement');
-  const lease = best('Lease');
+  const ca = pdfs('Commission Agreement')[0];
   if (ca) out.push(ca);
+  const lease = pdfs('Lease').find(signedOrE);
   if (lease) out.push(lease);
+  else {
+    const loi = pdfs('LOI').find(signedOrE);
+    if (loi) out.push(loi);
+  }
   out.push(...docs.filter((d) => d.doc_type === 'Amendment' && d.executed_status === 'executed').slice(0, 2));
   return out;
 }
@@ -111,8 +123,11 @@ export async function extractDeal(args: {
   if (!picked.some((d) => d.doc_type === 'Commission Agreement')) res.warnings.push('No commission agreement found — payout triggers can only come from a brokers clause in the lease.');
 
   for (const d of picked) {
-    const executed = d.executed_status === 'executed';
-    if (!executed) res.warnings.push(`${d.file_name} is ${d.executed_status.replace('_', ' ')} — anything read from it is an estimate only.`);
+    const fromLoi = d.doc_type === 'LOI';
+    // LOI terms are a stand-in for the lease: estimates, whatever the LOI's own status.
+    const executed = d.executed_status === 'executed' && !fromLoi;
+    if (fromLoi) res.warnings.push(`No executed lease on file — key dates are read from the LOI (${d.file_name}) and are estimates until the lease is executed.`);
+    else if (!executed) res.warnings.push(`${d.file_name} is ${d.executed_status.replace('_', ' ')} — anything read from it is an estimate only.`);
     if (d.size_bytes > MAX_EXTRACT_BYTES || (d.page_count ?? 0) > MAX_EXTRACT_PAGES) {
       res.documents_read.push({ path: d.dropbox_path, file_name: d.file_name, doc_type: d.doc_type, executed, usage: null, error: 'too large to extract automatically', notes: '' });
       continue;
