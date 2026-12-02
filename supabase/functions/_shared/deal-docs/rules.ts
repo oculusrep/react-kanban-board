@@ -248,6 +248,22 @@ export function easternDate(isoUtc: string | null): string | null {
 /** What the model saw on the signature pages (only asked for "E." files without an audit trail). */
 export type SignatureCheck = 'all_signed' | 'some_unsigned' | 'none_signed' | 'unverifiable';
 
+/**
+ * Executed-or-not from the MAIN execution blocks only. Exhibit forms (workletter, ACH,
+ * notice of lease…) are routinely blank and are ignored. Any visible signature counts:
+ * wet ink on a scan, an inserted signature image, an e-sign stamp, "/s/".
+ */
+export function summarizeSignatures(blocks: Array<{ signed: string; role?: string }>): SignatureCheck {
+  const main = blocks.filter((b) => (b.role ?? 'main') === 'main');
+  if (!main.length) return 'unverifiable';
+  const signed = main.filter((b) => b.signed === 'signed').length;
+  const blank = main.filter((b) => b.signed === 'unsigned').length;
+  if (signed === main.length) return 'all_signed';
+  if (signed === 0 && blank === main.length) return 'none_signed';
+  if (signed > 0 && blank > 0) return 'some_unsigned';
+  return 'unverifiable'; // some "unclear"
+}
+
 export interface StatusInput {
   fileName: string;
   /** Full Dropbox path; executed copies belong in a `_Closed` folder. Omitted = not checked. */
@@ -293,7 +309,7 @@ export function decideExecutedStatus(i: StatusInput): StatusDecision {
   if (e) {
     if (i.audit.present) reasons.push(`"E." prefix but the Dropbox Sign audit trail is not complete (status: ${i.audit.status ?? 'unknown'})`);
     else if (i.signatureCheck === 'some_unsigned' || i.signatureCheck === 'none_signed') reasons.push(`"E." prefix but signature blocks look unsigned (${i.signatureCheck.replace('_', ' ')})`);
-    else reasons.push('"E." prefix but signatures could not be verified (no audit trail; wet-ink scan or no signature page found)');
+    else reasons.push('"E." prefix but no signed execution page could be found (no audit trail, and no signature visible on the main signature blocks)');
     return { status: 'needs_review', reasons };
   }
   if (auditDone) return { status: 'needs_review', reasons: ['signed per Dropbox Sign audit trail but the file name is missing the "E." prefix'] };

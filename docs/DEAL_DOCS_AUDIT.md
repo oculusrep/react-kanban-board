@@ -207,3 +207,16 @@ Expected unpaid commission: $666,482 on RED, $94,093 on YELLOW. Scan cost ≈ $6
   - The signature check counts blank blocks on exhibits (workletter, ACH form, notice of lease, option form) as
     unsigned, which marks otherwise-executed LOIs/leases "some unsigned". Open item: restrict it to the main execution
     blocks.
+
+### Signature check v2 — 2026-12-02
+
+- Only the **main execution signature blocks** decide executed vs not; blank lines on exhibit forms (workletter, ACH,
+  notice/memorandum of lease, estoppel, SNDA, guaranty, option forms) are ignored and noted.
+- **Any visible signature counts**: wet ink on a scanned page, a signature image inserted into the PDF, an e-sign stamp
+  from any tool, "/s/". The summary is recomputed in code from the blocks (`summarizeSignatures`), not taken from the
+  model.
+- A file is only given up as unreadable after **2** worker crashes on the same bytes (one crash can be a one-off).
+- Re-check of all 30 "e." PDFs: 15 executed, 15 need review. JBR - Crabapple's lease and commission agreement now pass
+  (blank exhibit lines ignored). Remaining review causes: 7 signed but not in `_Closed/`, 6 with no signed execution
+  page found (mostly scans with no text layer — worth a manual look), 1 "in-progress" LOI with no signatures,
+  1 lease unreadable (Ellianos - Hinesville, crashed twice).

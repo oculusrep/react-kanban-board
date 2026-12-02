@@ -1,6 +1,6 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import {
-  addDays, auditDeal, isScannable, decideExecutedStatus, decideType, easternDate, hasExecutedPrefix,
+  addDays, auditDeal, isScannable, summarizeSignatures, decideExecutedStatus, decideType, easternDate, hasExecutedPrefix,
   parseDropboxSignAudit, proposePayoutDates, quoteOnPage, resolveMilestones, typeFromFileName,
   type AuditTrail,
 } from './rules.ts';
@@ -161,4 +161,16 @@ Deno.test('quote verification tolerates whitespace, quotes and ±1 page', () => 
   const pages = new Map([[3, 'Broker shall be paid fifty percent (50%)\nof the Commission upon full execution of the Lease.']]);
   assert(quoteOnPage('fifty percent (50%) of the Commission upon full execution of the Lease', pages, 4));
   assert(!quoteOnPage('one hundred percent upon opening of the store for business', pages, 3));
+});
+
+Deno.test('signature summary uses main blocks only; blank exhibit forms ignored', () => {
+  // Winder LOI: both parties signed p.7, tenant line on the workletter exhibit blank.
+  assertEquals(summarizeSignatures([
+    { signed: 'signed', role: 'main' }, { signed: 'signed', role: 'main' }, { signed: 'unsigned', role: 'exhibit' },
+  ]), 'all_signed');
+  // Winder CA: landlord signed, Oculus broker line blank — genuinely not fully executed.
+  assertEquals(summarizeSignatures([{ signed: 'signed', role: 'main' }, { signed: 'unsigned', role: 'main' }]), 'some_unsigned');
+  assertEquals(summarizeSignatures([{ signed: 'unsigned', role: 'main' }, { signed: 'unsigned', role: 'main' }]), 'none_signed');
+  assertEquals(summarizeSignatures([{ signed: 'unsigned', role: 'exhibit' }]), 'unverifiable');
+  assertEquals(summarizeSignatures([{ signed: 'signed', role: 'main' }, { signed: 'unclear', role: 'main' }]), 'unverifiable');
 });
