@@ -7,6 +7,9 @@
  *   rescan_deal_docs(deal, extract?)  re-read the folder (and re-extract milestones) via the deal-docs function
  *   approve_payout_dates(deal, changes, confirm)  WRITE — apply proposals Mike approved, through the
  *                                  approve_payout_date_proposals RPC. Admin only.
+ *   set_payout_dates(deal, changes, confirm)  WRITE — Mike sets estimated payout dates himself (no proposal
+ *                                  needed), through the set_payout_dates RPC: payment_date_estimated +
+ *                                  source 'broker_override', note + timestamp in payout_date_change. Admin only.
  *
  * Reads use the service client after the server's internal-user gate (same as the
  * other read tools); the approval re-checks is_admin() AS an OAuth caller.
@@ -84,6 +87,32 @@ export const DEAL_DOCS_TOOLS = [
           },
         },
         confirm: { type: 'boolean', description: 'Must be true: Mike explicitly approved these changes.' },
+      },
+      required: ['deal', 'changes', 'confirm'],
+    },
+  },
+  {
+    name: 'set_payout_dates',
+    description:
+      "WRITE. Set the estimated payout date for one or more payments on a deal, by hand — for when Mike tells you when he expects to be paid and there is no milestone-based proposal to approve. Only call it with dates Mike actually said in this conversation, after reading back the deal and the dates; never infer dates yourself. changes: one entry per payment — payment_sequence (1, 2, …), date (YYYY-MM-DD), and his reason as note (e.g. \"lease est. 1/31/27 + 120-day permit contingency\"). Changes only the estimated date and marks it as set by hand (source broker_override); never amounts, probability or received status, and refuses a payment already received. All-or-nothing: one bad entry and nothing is written. Returns before/after for each payment — read them back. A date set this way is never replaced automatically: a later milestone-based proposal still shows up for approval and says it would replace his date. The cash position (get_cash_position) reflects the new dates immediately. Admin only. Set confirm=true.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deal: DEAL_ARG,
+        changes: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            properties: {
+              payment_sequence: { type: 'integer', minimum: 1 },
+              date: { type: 'string', description: 'YYYY-MM-DD' },
+              note: { type: 'string', description: 'Why — in his words.' },
+            },
+            required: ['payment_sequence', 'date'],
+          },
+        },
+        confirm: { type: 'boolean', description: 'Must be true: Mike explicitly gave these dates.' },
       },
       required: ['deal', 'changes', 'confirm'],
     },
@@ -252,10 +281,59 @@ async function approve(args: any, ctx: DealDocsCtx) {
   return { deal, ...(data as any) };
 }
 
+/** Admin client for a write: the OAuth caller AS themselves (is_admin checked), or the owner for the static token. */
+async function adminWriter(ctx: DealDocsCtx, tool: string): Promise<{ client: SupabaseClient; actedBy: string | null }> {
+  if (ctx.caller.kind === 'user') {
+    const client = createClient(ctx.supabaseUrl, ctx.anonKey, { global: { headers: { Authorization: `Bearer ${ctx.caller.bearer}` } }, auth: { persistSession: false } });
+    const { data: admin } = await client.rpc('is_admin');
+    if (admin !== true) throw ctx.fail(`${tool} is admin-only.`);
+    return { client, actedBy: null };
+  }
+  const owner = Deno.env.get('OVIS_MCP_OWNER_EMAIL') ?? 'mike@oculusrep.com';
+  const { data: u } = await ctx.service.from('user').select('auth_user_id').eq('email', owner).maybeSingle();
+  return { client: ctx.service, actedBy: (u as any)?.auth_user_id ?? null };
+}
+
+async function setPayoutDates(args: any, ctx: DealDocsCtx) {
+  if (args?.confirm !== true) throw ctx.fail('confirm must be true — only with dates Mike explicitly gave.');
+  const deal = await resolveDeal(ctx, args?.deal);
+  const changes = Array.isArray(args?.changes) ? args.changes : [];
+  if (!changes.length) throw ctx.fail('changes is empty.');
+  const seen = new Set<number>();
+  for (const c of changes) {
+    const seq = Number(c?.payment_sequence);
+    if (!Number.isInteger(seq) || seq < 1) throw ctx.fail(`Bad payment_sequence ${c?.payment_sequence}.`);
+    if (seen.has(seq)) throw ctx.fail(`Payment ${seq} is listed twice.`);
+    seen.add(seq);
+    if (typeof c?.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(c.date) || Number.isNaN(Date.parse(`${c.date}T00:00:00Z`))) {
+      throw ctx.fail(`Bad date ${c?.date} for payment ${seq} — use YYYY-MM-DD.`);
+    }
+  }
+  const { client, actedBy } = await adminWriter(ctx, 'set_payout_dates');
+  const payload = changes.map((c: any) => ({ payment_sequence: Number(c.payment_sequence), date: c.date, note: typeof c.note === 'string' ? c.note.slice(0, 1000) : null }));
+  const { data, error } = await client.rpc('set_payout_dates', { p_deal_id: deal.id, p_changes: payload, p_acted_by: actedBy, p_via: 'mcp' });
+  await ctx.service.from('mcp_audit_log').insert({
+    tool: 'set_payout_dates', caller: ctx.caller.kind, auth_user_id: ctx.caller.kind === 'user' ? ctx.caller.authUserId : actedBy,
+    args: { deal_id: deal.id, changes: payload }, ok: !error, result: data ?? null, error: error?.message ?? null,
+  }).then(() => {}, () => {});
+  if (error) throw ctx.fail(`Nothing was changed: ${error.message}`);
+  const r = data as any;
+  return {
+    deal,
+    changed_at: r.changed_at,
+    payments: (r.results ?? []).map((x: any) => ({
+      payment: x.payment_sequence, amount: Number(x.amount ?? 0), before: x.before, after: x.after, note: x.note,
+      ...(x.pending_proposals_kept ? { pending_proposal: 'A milestone-based proposal for this payment is still waiting; approving it would replace this date.' } : {}),
+    })),
+    say: (r.results ?? []).map((x: any) => `Payment ${x.payment_sequence}: ${x.before?.date ?? 'no date'} → ${x.after?.date}`).join('; '),
+  };
+}
+
 export const DEAL_DOCS_TOOL_IMPLS: Record<string, (args: unknown, ctx: DealDocsCtx) => Promise<unknown>> = {
   get_deal_docs: getDealDocs,
   get_deal_milestones: getDealMilestones,
   list_doc_audit: listDocAudit,
   rescan_deal_docs: rescan,
   approve_payout_dates: approve,
+  set_payout_dates: setPayoutDates,
 };

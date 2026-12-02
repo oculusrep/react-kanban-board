@@ -547,6 +547,10 @@ export function proposePayoutDates(payments: PaymentRow[], triggers: PayoutTrigg
   });
 
   function base(p: PaymentRow, trigger: PayoutProposal['trigger'], text: string, date: string | null, src: string | null, basis: PayoutProposal['basis'], reasons: string[]): PayoutProposal {
+    // Never silently replace a date set by hand: say so on the proposal Mike approves.
+    if (date && p.payment_date_source === 'broker_override' && date !== p.payment_date_estimated) {
+      reasons.push(`approving replaces the date set by hand (${p.payment_date_estimated})`);
+    }
     return {
       payment_id: p.id,
       payment_sequence: p.payment_sequence,
