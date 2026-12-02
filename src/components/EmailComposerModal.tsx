@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { generateSiteSubmitEmailTemplate, PropertyUnitFile } from '../utils/siteSubmitEmailTemplate';
+import { generateSiteSubmitEmailTemplate, PropertyUnitFile, DEFAULT_SITE_SUBMIT_CLOSING } from '../utils/siteSubmitEmailTemplate';
+import { ensureSharedLink } from '../utils/siteSubmitEmailFiles';
 
 interface Contact {
   id: string;
@@ -25,6 +26,9 @@ export interface EmailTemplateData {
 export interface AvailableFiles {
   propertyUnitFiles: PropertyUnitFile[];
   propertyFiles: PropertyUnitFile[];
+  // Linked lazily: no shared link exists until the user selects the file.
+  siteSubmitFiles?: PropertyUnitFile[];
+  dealFiles?: PropertyUnitFile[];
   marketingMaterials?: string;
   sitePlan?: string;
   demographics?: string;
@@ -83,6 +87,12 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
   const [includeMarketingMaterials, setIncludeMarketingMaterials] = useState(true);
   const [includeSitePlan, setIncludeSitePlan] = useState(true);
   const [includeDemographics, setIncludeDemographics] = useState(true);
+  // Site submit / deal files: keyed by Dropbox path, unselected by default.
+  const [selectedSiteSubmitFiles, setSelectedSiteSubmitFiles] = useState<Set<string>>(new Set());
+  const [selectedDealFiles, setSelectedDealFiles] = useState<Set<string>>(new Set());
+  const [sharedLinks, setSharedLinks] = useState<Record<string, string>>({});
+  const [linkingPaths, setLinkingPaths] = useState<Set<string>>(new Set());
+  const [closingMessage, setClosingMessage] = useState(DEFAULT_SITE_SUBMIT_CLOSING);
 
   // Reset state when modal opens
   useEffect(() => {
@@ -93,6 +103,11 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
       setSubject(defaultSubject);
       setCustomNote('');
       setAttachments([]);
+      setClosingMessage(DEFAULT_SITE_SUBMIT_CLOSING);
+      setSelectedSiteSubmitFiles(new Set());
+      setSelectedDealFiles(new Set());
+      setSharedLinks({});
+      setLinkingPaths(new Set());
 
       // Initialize file selections - all files selected by default
       if (availableFiles) {
@@ -212,6 +227,11 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
         demographics: includeDemographics ? templateData.property?.demographics : null,
       };
 
+      const withLinks = (files: PropertyUnitFile[] | undefined, selected: Set<string>) =>
+        (files || [])
+          .filter(f => f.path && selected.has(f.path) && sharedLinks[f.path])
+          .map(f => ({ ...f, sharedLink: sharedLinks[f.path!] }));
+
       return generateSiteSubmitEmailTemplate({
         siteSubmit: templateData.siteSubmit,
         siteSubmitId: templateData.siteSubmitId,
@@ -221,6 +241,9 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
         userData: templateData.userData,
         propertyUnitFiles: filteredPropertyUnitFiles,
         propertyFiles: filteredPropertyFiles,
+        siteSubmitFiles: withLinks(availableFiles.siteSubmitFiles, selectedSiteSubmitFiles),
+        dealFiles: withLinks(availableFiles.dealFiles, selectedDealFiles),
+        closingMessage,
         portalBaseUrl: templateData.portalBaseUrl,
         userSignatureHtml: templateData.userSignatureHtml,
         clientDemographics: templateData.clientDemographics as any,
@@ -236,6 +259,10 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
     includeMarketingMaterials,
     includeSitePlan,
     includeDemographics,
+    selectedSiteSubmitFiles,
+    selectedDealFiles,
+    sharedLinks,
+    closingMessage,
     defaultBody,
   ]);
 
@@ -287,10 +314,45 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
     setSelectedPropertyFiles(newSet);
   };
 
+  // Site submit / deal files: create the Dropbox shared link only when the file is selected.
+  const toggleLinkedFile = async (
+    file: PropertyUnitFile,
+    selected: Set<string>,
+    setSelected: (s: Set<string>) => void,
+  ) => {
+    const path = file.path;
+    if (!path) return;
+    if (selected.has(path)) {
+      const next = new Set(selected);
+      next.delete(path);
+      setSelected(next);
+      return;
+    }
+    setSelected(new Set(selected).add(path));
+    if (sharedLinks[path]) return;
+    setLinkingPaths(prev => new Set(prev).add(path));
+    try {
+      const link = await ensureSharedLink(file);
+      setSharedLinks(prev => ({ ...prev, [path]: link }));
+    } catch (error) {
+      console.error(`Failed to get shared link for ${file.name}:`, error);
+      alert(`Could not create a Dropbox link for ${file.name}.`);
+      setSelected(new Set([...selected].filter(p => p !== path)));
+    } finally {
+      setLinkingPaths(prev => {
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+    }
+  };
+
   // Check if any files are available for selection
   const hasSelectableFiles = availableFiles && (
     availableFiles.propertyUnitFiles.length > 0 ||
     availableFiles.propertyFiles.length > 0 ||
+    (availableFiles.siteSubmitFiles?.length ?? 0) > 0 ||
+    (availableFiles.dealFiles?.length ?? 0) > 0 ||
     availableFiles.marketingMaterials ||
     availableFiles.sitePlan ||
     availableFiles.demographics
@@ -304,6 +366,11 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
 
     if (!subject.trim()) {
       alert('Please enter a subject line');
+      return;
+    }
+
+    if (linkingPaths.size > 0) {
+      alert('Still creating Dropbox links for the selected files — try again in a moment.');
       return;
     }
 
@@ -400,7 +467,7 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Supporting Documents <span className="text-gray-400 font-normal">(select which to include as links)</span>
                 </label>
-                <div className="border border-gray-300 rounded-md p-3 bg-gray-50 max-h-48 overflow-y-auto">
+                <div className="border border-gray-300 rounded-md p-3 bg-gray-50 max-h-72 overflow-y-auto">
                   {/* Property Files (from Dropbox) */}
                   {availableFiles!.propertyFiles.length > 0 && (
                     <div className="mb-3">
@@ -439,6 +506,33 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
                         ))}
                       </div>
                     </div>
+                  )}
+
+                  {/* Site Submit + Deal Files (from Dropbox, linked on selection) */}
+                  {([
+                    ['Site Submit Files', availableFiles!.siteSubmitFiles, selectedSiteSubmitFiles, setSelectedSiteSubmitFiles],
+                    ['Deal Files', availableFiles!.dealFiles, selectedDealFiles, setSelectedDealFiles],
+                  ] as const).map(([title, files, selected, setSelected]) =>
+                    files && files.length > 0 ? (
+                      <div key={title} className="mb-3">
+                        <p className="text-xs font-medium text-gray-500 uppercase mb-2">{title}</p>
+                        <div className="space-y-1">
+                          {files.map((file) => (
+                            <label key={file.path} className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 p-1 rounded">
+                              <input
+                                type="checkbox"
+                                checked={selected.has(file.path!)}
+                                disabled={linkingPaths.has(file.path!)}
+                                onChange={() => toggleLinkedFile(file, selected, setSelected)}
+                                className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                              />
+                              <span className="text-sm text-gray-700 truncate" title={file.label || file.name}>{file.label || file.name}</span>
+                              {linkingPaths.has(file.path!) && <span className="text-xs text-gray-400">linking…</span>}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null
                   )}
 
                   {/* Static URLs from Property Record */}
@@ -583,6 +677,37 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
             <div className="border border-gray-300 rounded-md p-4 bg-white min-h-[300px] max-h-[400px] overflow-y-auto">
               <div dangerouslySetInnerHTML={{ __html: getFinalHtmlBody() }} />
             </div>
+
+            {/* Closing message - editable per email; clear it to leave it out.
+                Only when the body is generated here (templateData); a fixed defaultBody can't take it. */}
+            {templateData && (
+            <div className="mt-4">
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-sm font-medium text-gray-700">
+                  Closing Message <span className="text-gray-400 font-normal">(above "Thanks!" — clear to remove)</span>
+                </label>
+                <div className="flex gap-3 text-xs">
+                  {closingMessage !== DEFAULT_SITE_SUBMIT_CLOSING && (
+                    <button type="button" onClick={() => setClosingMessage(DEFAULT_SITE_SUBMIT_CLOSING)} className="text-blue-600 hover:text-blue-800">
+                      Reset to default
+                    </button>
+                  )}
+                  {closingMessage.trim() && (
+                    <button type="button" onClick={() => setClosingMessage('')} className="text-red-600 hover:text-red-800">
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+              <textarea
+                value={closingMessage}
+                onChange={(e) => setClosingMessage(e.target.value)}
+                rows={2}
+                className="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm"
+                placeholder="No closing message — the email ends with &quot;Thanks!&quot;"
+              />
+            </div>
+            )}
           </div>
 
           {/* Footer */}

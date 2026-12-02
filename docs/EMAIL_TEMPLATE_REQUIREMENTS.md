@@ -274,3 +274,27 @@ Thanks!
 ### User Phone Number
 - Schema check needed: `user` table may not have `phone_number` field
 - Alternative: Use a default phone or omit if not available
+
+## Composer: file picker and closing message (2026-12-02)
+
+Code: `src/utils/siteSubmitEmailFiles.ts` (loader), `src/components/EmailComposerModal.tsx` (picker),
+`src/utils/siteSubmitEmailTemplate.ts` (rendering). The hook, the site submit form modal and the
+map pin slideout all load files through `loadSiteSubmitEmailFiles`.
+
+**Supporting Documents picker** — four Dropbox groups, each from the entity's `dropbox_mapping` folder:
+
+| group | folder | default | shared link created |
+|---|---|---|---|
+| Property Files | `property` | selected | when the composer opens |
+| Unit Files | `property_unit` | selected | when the composer opens |
+| Site Submit Files | `site_submit` (own folder only, no property fallback) | not selected | when the file is ticked |
+| Deal Files | every `deal` with `deal.site_submit_id = this` or `site_submit.deal_id` | not selected | when the file is ticked |
+
+Site Submit and Deal links are created on selection because a Dropbox shared link makes the file
+readable by anyone with the URL, and deal folders hold LOIs and lease drafts. Unticking a file
+removes it from the email but does not revoke a link already created. Send is blocked while a link
+is still being created.
+
+**Closing message** — the line above "Thanks!" defaults to "If this property is a pass, please reply
+with a brief reason…" and is editable per email. Clearing it (or **Remove**) drops the paragraph;
+**Reset to default** restores it. Text is HTML-escaped and newlines become `<br>`. Not saved anywhere.

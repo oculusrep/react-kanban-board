@@ -9,7 +9,18 @@
 export interface PropertyUnitFile {
   name: string;
   sharedLink: string;
+  /** Dropbox path, used to create the shared link on demand. */
+  path?: string;
+  /** Path inside the entity folder, shown in the composer's file picker. */
+  label?: string;
 }
+
+/** The closing line shown above "Thanks!" unless the sender edits or clears it. */
+export const DEFAULT_SITE_SUBMIT_CLOSING =
+  'If this property is a pass, please reply with a brief reason. If you need more information or want to discuss further, let me know.';
+
+const escapeHtml = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export interface ClientDemographicsEmailData {
   radii: number[];
@@ -27,6 +38,10 @@ export interface SiteSubmitEmailData {
   userData: any;
   propertyUnitFiles?: PropertyUnitFile[]; // Array of property unit files with shared links
   propertyFiles?: PropertyUnitFile[]; // Array of property-level files with shared links
+  siteSubmitFiles?: PropertyUnitFile[]; // Site submit folder files with shared links
+  dealFiles?: PropertyUnitFile[]; // Deal folder files with shared links
+  /** Closing line above "Thanks!". Omitted → default text; empty string → no closing line. */
+  closingMessage?: string;
   portalBaseUrl?: string; // Base URL for portal links (e.g., https://app.example.com)
   userSignatureHtml?: string; // User's saved email signature HTML
   clientDemographics?: ClientDemographicsEmailData | null; // Client-specific demographics from site_submit JSONB
@@ -46,7 +61,8 @@ const COLORS = {
 };
 
 export function generateSiteSubmitEmailTemplate(data: SiteSubmitEmailData): string {
-  const { siteSubmit, siteSubmitId, property, propertyUnit, contacts, userData, propertyUnitFiles, propertyFiles, portalBaseUrl, userSignatureHtml, clientDemographics } = data;
+  const { siteSubmit, siteSubmitId, property, propertyUnit, contacts, userData, propertyUnitFiles, propertyFiles, siteSubmitFiles, dealFiles, portalBaseUrl, userSignatureHtml, clientDemographics } = data;
+  const closingMessage = data.closingMessage ?? DEFAULT_SITE_SUBMIT_CLOSING;
 
   // Helper: Format currency
   const formatCurrency = (value: number | null | undefined) => {
@@ -296,6 +312,11 @@ export function generateSiteSubmitEmailTemplate(data: SiteSubmitEmailData): stri
       docLinks.push(`<a href="${file.sharedLink}" style="color: ${COLORS.primary}; text-decoration: none; font-weight: 500;">${file.name}</a>`);
     });
   }
+  [...(siteSubmitFiles || []), ...(dealFiles || [])]
+    .filter(file => file.sharedLink)
+    .forEach(file => {
+      docLinks.push(`<a href="${file.sharedLink}" style="color: ${COLORS.primary}; text-decoration: none; font-weight: 500;">${file.name}</a>`);
+    });
 
   // Button style for CTA buttons (single-line for email client compatibility)
   const buttonStyle = `display: inline-block; padding: 12px 24px; background-color: ${COLORS.primary}; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 14px; margin-right: 12px; margin-bottom: 8px;`;
@@ -386,7 +407,9 @@ export function generateSiteSubmitEmailTemplate(data: SiteSubmitEmailData): stri
   emailHtml += `<hr style="border: none; border-top: 1px solid ${COLORS.border}; margin: 20px 0 16px 0;">`;
 
   // Closing message
-  emailHtml += `<p style="font-size: 15px; color: ${COLORS.text}; margin-bottom: 4px;">If this property is a pass, please reply with a brief reason. If you need more information or want to discuss further, let me know.</p>`;
+  if (closingMessage.trim()) {
+    emailHtml += `<p style="font-size: 15px; color: ${COLORS.text}; margin-bottom: 4px;">${escapeHtml(closingMessage.trim()).replace(/\n/g, '<br>')}</p>`;
+  }
   emailHtml += `<p style="font-size: 15px; color: ${COLORS.text}; margin-bottom: 12px;">Thanks!</p>`;
 
   // Signature

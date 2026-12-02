@@ -12,7 +12,7 @@ import ClientSelector from './mapping/ClientSelector';
 import { ClientSearchResult } from '../hooks/useClientSearch';
 import { generateSiteSubmitEmailTemplate, PropertyUnitFile } from '../utils/siteSubmitEmailTemplate';
 import { EmailTemplateData, AvailableFiles } from '../hooks/useSiteSubmitEmail';
-import DropboxService from '../services/dropboxService';
+import { loadSiteSubmitEmailFiles } from '../utils/siteSubmitEmailFiles';
 import AutosaveIndicator from './AutosaveIndicator';
 import RecordMetadata from './RecordMetadata';
 
@@ -625,88 +625,9 @@ const SiteSubmitFormModal: React.FC<SiteSubmitFormModalProps> = ({
         }
       }
 
-      // Fetch property unit files if property_unit_id exists
-      let propertyUnitFiles: PropertyUnitFile[] = [];
-      if (siteSubmitData.property_unit_id) {
-        try {
-          const { data: dropboxMapping } = await supabase
-            .from('dropbox_mapping')
-            .select('dropbox_folder_path')
-            .eq('entity_type', 'property_unit')
-            .eq('entity_id', siteSubmitData.property_unit_id)
-            .single();
-
-          if (dropboxMapping?.dropbox_folder_path) {
-            // Initialize Dropbox service
-            const dropboxService = new DropboxService();
-
-            // Fetch files from the folder
-            const files = await dropboxService.listFolderContents(dropboxMapping.dropbox_folder_path);
-
-            // Filter to only include files (not folders) and generate shared links
-            const filePromises = files
-              .filter(file => file.type === 'file')
-              .map(async (file) => {
-                try {
-                  const sharedLink = await dropboxService.getSharedLink(file.path);
-                  return {
-                    name: file.name,
-                    sharedLink: sharedLink
-                  };
-                } catch (error) {
-                  console.error(`Failed to get shared link for ${file.name}:`, error);
-                  return null;
-                }
-              });
-
-            const filesWithLinks = await Promise.all(filePromises);
-            propertyUnitFiles = filesWithLinks.filter((file): file is PropertyUnitFile => file !== null);
-          }
-        } catch (error) {
-          console.error('Error fetching property unit files:', error);
-          // Continue with empty array if there's an error
-        }
-      }
-
-      // Fetch property-level files if property_id exists
-      let propertyFiles: PropertyUnitFile[] = [];
-      if (siteSubmitData.property_id) {
-        try {
-          const { data: dropboxMapping } = await supabase
-            .from('dropbox_mapping')
-            .select('dropbox_folder_path')
-            .eq('entity_type', 'property')
-            .eq('entity_id', siteSubmitData.property_id)
-            .single();
-
-          if (dropboxMapping?.dropbox_folder_path) {
-            const dropboxService = new DropboxService();
-
-            const contents = await dropboxService.listFolderContents(dropboxMapping.dropbox_folder_path);
-
-            // Filter to only include files (not subfolders like "Units/")
-            const filePromises = contents
-              .filter(item => item.type === 'file')
-              .map(async (file) => {
-                try {
-                  const sharedLink = await dropboxService.getSharedLink(file.path);
-                  return {
-                    name: file.name,
-                    sharedLink: sharedLink
-                  };
-                } catch (error) {
-                  console.error(`Failed to get shared link for ${file.name}:`, error);
-                  return null;
-                }
-              });
-
-            const filesWithLinks = await Promise.all(filePromises);
-            propertyFiles = filesWithLinks.filter((file): file is PropertyUnitFile => file !== null);
-          }
-        } catch (error) {
-          console.error('Error fetching property files:', error);
-        }
-      }
+      // Dropbox files offered in the composer: property, unit, site submit and deal folders
+      const { propertyFiles, propertyUnitFiles, siteSubmitFiles, dealFiles } =
+        await loadSiteSubmitEmailFiles(siteSubmitData);
 
       // Generate email template
       // Sanitize subject to use ASCII-only characters (replace Unicode dashes with hyphens)
@@ -732,6 +653,8 @@ const SiteSubmitFormModal: React.FC<SiteSubmitFormModalProps> = ({
       const availableFiles: AvailableFiles = {
         propertyUnitFiles,
         propertyFiles,
+        siteSubmitFiles,
+        dealFiles,
         marketingMaterials: siteSubmitData.property?.marketing_materials,
         sitePlan: siteSubmitData.property?.site_plan,
         demographics: siteSubmitData.property?.demographics,

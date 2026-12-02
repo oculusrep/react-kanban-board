@@ -3151,7 +3151,9 @@ const PinDetailsSlideout: React.FC<PinDetailsSlideoutProps> = ({
           defaultSubject={emailDefaultData.subject}
           defaultBody={emailDefaultData.body}
           defaultRecipients={emailDefaultData.recipients}
-          isSending={sendingEmail}
+          siteSubmitName={siteSubmitName || 'Site Submit'}
+          templateData={emailDefaultData.templateData}
+          availableFiles={emailDefaultData.availableFiles}
         />
       )}
 
