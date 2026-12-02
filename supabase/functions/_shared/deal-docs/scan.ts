@@ -87,7 +87,7 @@ export async function scanDealFolder(folder: string | null, opts: ScanOptions): 
   if (!files) return none;
 
   const scannable = files.filter((f) => isScannable(f.name));
-  const skipped = files.filter((f) => !isScannable(f.name)).map((f) => ({ path: f.path, reason: 'not a PDF or DOCX' }));
+  const skipped = files.filter((f) => !isScannable(f.name)).map((f) => ({ path: f.path, reason: 'not a PDF (Word drafts are ignored unless named E.)' }));
   const docs: ScannedDoc[] = [];
   const toRead: DropboxFile[] = [];
   for (const f of [...scannable].sort((a, b) => a.path.localeCompare(b.path))) {
