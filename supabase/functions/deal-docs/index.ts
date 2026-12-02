@@ -64,7 +64,7 @@ Deno.serve(async (req: Request) => {
         const files = folder ? await listFilesRecursive(folder) : null;
         return json({ deal: deal.deal_name, folder, folder_found: !!files, files: (files ?? []).map((f) => ({ path: f.path, size: f.size, modified: f.server_modified })) });
       }
-      case 'scan': return json(await runScan(db, apiKey, body.deal_id, { dryRun: !!body.dry_run, force: !!body.force, maxFiles: body.max_files }));
+      case 'scan': return json(await runScan(db, apiKey, body.deal_id, { dryRun: !!body.dry_run, force: !!body.force, maxFiles: body.max_files, recheck: !!body.recheck_executed }));
       case 'extract': {
         const scan = await runScan(db, apiKey, body.deal_id, { dryRun: !!body.dry_run, force: false, maxFiles: body.max_files });
         if (scan.scan.remaining > 0) {
@@ -124,20 +124,20 @@ async function previousDocs(db: SupabaseClient, dealId: string): Promise<Map<str
   return m;
 }
 
-async function runScan(db: SupabaseClient, apiKey: string | null, dealId: string, o: { dryRun: boolean; force: boolean; maxFiles?: number; offset?: number; diagnose?: boolean }) {
+async function runScan(db: SupabaseClient, apiKey: string | null, dealId: string, o: { dryRun: boolean; force: boolean; maxFiles?: number; offset?: number; diagnose?: boolean; recheck?: boolean }) {
   const { deal, folder } = await loadDeal(db, dealId);
   // 3 per call by default, 4 max: 8 Word/PDF files in one call hit WORKER_RESOURCE_LIMIT on Winder.
   const maxFiles = Math.min(Math.max(Number(o.maxFiles) || 3, 1), 4);
   const scan = await scanDealFolder(folder, {
-    apiKey, force: o.force, maxFiles, offset: o.dryRun ? Number(o.offset) || 0 : 0, diagnoseSignatures: o.dryRun && !!o.diagnose,
+    apiKey, force: o.force, maxFiles, offset: o.dryRun ? Number(o.offset) || 0 : 0, diagnoseSignatures: o.dryRun && !!o.diagnose, recheckExecuted: !!o.recheck,
     previous: o.force ? undefined : await previousDocs(db, dealId),
     // Persisted scans checkpoint each file, so one file that kills the worker can't block the deal.
     ...(o.dryRun ? {} : {
-      beforeRead: async (f) => {
+      beforeRead: async (f, attempt) => {
         const t = typeFromFileName(f.name);
         await db.from('deal_documents').upsert({
           deal_id: dealId, dropbox_path: f.path, file_name: f.name, content_hash: f.content_hash, size_bytes: f.size,
-          doc_type: t.type ?? 'Other', executed_status: 'not_executed', scan_error: `${READING_MARKER} ${new Date().toISOString()}`,
+          doc_type: t.type ?? 'Other', executed_status: 'not_executed', scan_error: `${READING_MARKER} (attempt ${attempt}) ${new Date().toISOString()}`,
           last_scanned: new Date().toISOString(), removed_at: null,
         }, { onConflict: 'deal_id,dropbox_path' });
       },

@@ -70,16 +70,24 @@ export interface ScanResult {
   model_cost_usd: number;
 }
 
-/** Marker written to deal_documents.scan_error just before a file is read. */
+/** Marker written to deal_documents.scan_error just before a file is read: "reading started (attempt N) <iso>". */
 export const READING_MARKER = 'reading started';
+/** A crash can be a one-off (memory spike, slow model call): only give up after this many. */
+export const MAX_READ_ATTEMPTS = 2;
+export function markerAttempt(err: string | null | undefined): number {
+  if (!err || !err.startsWith(READING_MARKER)) return 0;
+  return Number(err.match(/\(attempt (\d+)\)/)?.[1] ?? 1);
+}
 
 export interface ScanOptions {
   /** Persisted scans: called before / after each file read, so a file that kills the worker
    *  (compute limit) is left with READING_MARKER and skipped as unreadable on the next call. */
-  beforeRead?: (f: DropboxFile) => Promise<void>;
+  beforeRead?: (f: DropboxFile, attempt: number) => Promise<void>;
   afterRead?: (d: ScannedDoc) => Promise<void>;
   apiKey: string | null;      // null = no model calls (dry rules only)
   force?: boolean;
+  /** Re-read every "e." PDF even if unchanged (after a change to the signature check). */
+  recheckExecuted?: boolean;
   /** Diagnostics: also run the model signature check on non-"E." contract files. Never changes status. */
   diagnoseSignatures?: boolean;
   previous?: Map<string, ScannedDoc>; // by dropbox_path, from deal_documents
@@ -101,10 +109,11 @@ export async function scanDealFolder(folder: string | null, opts: ScanOptions): 
     const prev = opts.previous?.get(f.path);
     const sameFile = !!prev && !!prev.content_hash && prev.content_hash === f.content_hash;
     // Re-read when the prefix verdict changed (e.g. the e./E. case rule), since the signature check depends on it.
-    if (sameFile && !opts.force && !prev!.error && prev!.has_e_prefix === hasExecutedPrefix(f.name)) {
+    const recheck = !!opts.recheckExecuted && hasExecutedPrefix(f.name) && /\.pdf$/i.test(f.name);
+    if (sameFile && !opts.force && !recheck && !prev!.error && prev!.has_e_prefix === hasExecutedPrefix(f.name)) {
       docs.push({ ...prev!, file_name: f.name, dropbox_rev: f.rev, server_modified: f.server_modified, reused: true });
-    } else if (sameFile && (prev!.error ?? '').startsWith(READING_MARKER)) {
-      // The last attempt to read this exact file never finished: the worker died on it.
+    } else if (sameFile && markerAttempt(prev!.error) >= MAX_READ_ATTEMPTS) {
+      // Reading this exact file killed the worker on every attempt: give up on it.
       docs.push(unreadableDoc(f, 'could not be read automatically — the file is too large or complex for the server; open it to check'));
     } else {
       toRead.push(f);
@@ -117,7 +126,9 @@ export async function scanDealFolder(folder: string | null, opts: ScanOptions): 
   const batch = toRead.slice(start, start + Math.max(1, opts.maxFiles ?? DEFAULT_MAX_FILES));
   // One at a time: memory (whole files in RAM) and CPU (pdf.js) are both per-invocation limits.
   for (const f of batch) {
-    await opts.beforeRead?.(f);
+    const prev = opts.previous?.get(f.path);
+    const tried = prev && prev.content_hash === f.content_hash ? markerAttempt(prev.error) : 0;
+    await opts.beforeRead?.(f, tried + 1);
     const d = await scanFile(f, opts.apiKey, !!opts.diagnoseSignatures);
     await opts.afterRead?.(d);
     docs.push(d);
@@ -220,9 +231,12 @@ export async function scanFile(f: DropboxFile, apiKey: string | null, diagnoseSi
         }
         if (needSignatureCheck) {
           doc.signature_check = result.signature_check;
-          const blank = result.signature_blocks.filter((b) => b.signed !== 'signed');
-          if (blank.length) doc.status_reasons.push(`unsigned/unclear blocks: ${blank.map((b) => `${b.party || 'unnamed'} (p.${b.page}, ${b.signed})`).join(', ')}`);
-          for (const b of result.signature_blocks.filter((b) => b.signed === 'signed')) {
+          const main = result.signature_blocks.filter((b) => (b.role ?? 'main') === 'main');
+          const blank = main.filter((b) => b.signed !== 'signed');
+          if (blank.length) doc.status_reasons.push(`unsigned/unclear signature blocks: ${blank.map((b) => `${b.party || 'unnamed'} (p.${b.page}, ${b.signed})`).join(', ')}`);
+          const exhibitBlank = result.signature_blocks.filter((b) => b.role === 'exhibit' && b.signed !== 'signed').length;
+          if (exhibitBlank) doc.status_reasons.push(`${exhibitBlank} blank exhibit form signature line(s) ignored`);
+          for (const b of result.signature_blocks.filter((b) => b.signed === 'signed' && (b.role ?? 'main') === 'main')) {
             doc.signers.push({ name: b.signer_name || b.party, source: 'signature_page', page: b.page });
           }
           const written = result.signature_blocks.map((b) => b.date_written).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();

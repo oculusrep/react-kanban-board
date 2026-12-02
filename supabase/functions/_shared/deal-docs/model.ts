@@ -21,7 +21,7 @@
  */
 import Anthropic from 'npm:@anthropic-ai/sdk@0.124.0';
 import { encodeBase64 } from 'https://deno.land/std@0.224.0/encoding/base64.ts';
-import { MILESTONE_KEYS } from './rules.ts';
+import { MILESTONE_KEYS, summarizeSignatures } from './rules.ts';
 
 function envStr(key: string, fallback: string): string {
   const v = Deno.env.get(key);
@@ -101,11 +101,14 @@ const CLASSIFY_SYSTEM = `You review commercial real estate deal files for a brok
    - "Other": anything else (site plans, surveys, exhibits only, correspondence, drafts of unrelated documents).
    Give type_confidence 0–1. Use below 0.6 when the pages genuinely don't settle it.
 
-2. Signatures. Find every signature block on the pages shown (lines like "By:", "Name:", "Title:", "LANDLORD:", "TENANT:", "BROKER:"). For each, say whether a signature is present (handwritten ink, an e-signature image, or "/s/"), absent, or unclear. Report the ORIGINAL page number using the mapping given. Then summarise:
-   - "all_signed": every signature block you found is signed.
-   - "some_unsigned": at least one is signed and at least one is blank.
-   - "none_signed": blocks exist and none are signed.
-   - "unverifiable": you found no signature blocks on these pages, or can't tell.
+2. Signatures. Find every signature block on the pages shown (lines like "By:", "Name:", "Title:", "LANDLORD:", "TENANT:", "BROKER:"). For each:
+   - signed: "signed" if ANY signature mark is on the line — handwritten ink (including on a scanned or photographed page), a signature IMAGE pasted or inserted into the document, an e-signature stamp from any tool (Dropbox Sign, DocuSign, Adobe Sign, etc.), or a typed "/s/ Name". The method does not matter; a typed name alone in the "Name:" line is not a signature. "unsigned" if the signature line is blank. "unclear" only if you genuinely cannot tell.
+   - role: "main" if it is a signature block that executes THIS document itself (normally on the signature page right after the body, before the exhibits). "exhibit" if it belongs to an attached exhibit or form meant to be signed separately or later — e.g. a workletter, ACH/payment authorization, notice or memorandum of lease, estoppel, SNDA, guaranty form, option or assumption form, acknowledgment form. Blank exhibit forms are normal and do not make the document unexecuted.
+   Report the ORIGINAL page number using the mapping given. Then summarise using MAIN blocks only:
+   - "all_signed": every main block is signed.
+   - "some_unsigned": at least one main block is signed and at least one is blank.
+   - "none_signed": main blocks exist and none are signed.
+   - "unverifiable": you found no main signature blocks on these pages, or can't tell.
    If a Dropbox Sign / HelloSign audit trail page is visible, set audit_trail_seen true.
 
 Only report what you can see. Do not guess names or dates; leave a field empty if it isn't on the page.`;
@@ -126,10 +129,11 @@ const CLASSIFY_SCHEMA = {
           party: { type: 'string' },
           page: { type: 'integer' },
           signed: { type: 'string', enum: ['signed', 'unsigned', 'unclear'] },
+          role: { type: 'string', enum: ['main', 'exhibit'] },
           signer_name: { type: 'string' },
           date_written: { type: 'string' },
         },
-        required: ['party', 'page', 'signed', 'signer_name', 'date_written'],
+        required: ['party', 'page', 'signed', 'role', 'signer_name', 'date_written'],
         additionalProperties: false,
       },
     },
@@ -146,7 +150,7 @@ export interface Classification {
   type_reason: string;
   title: string;
   parties: string[];
-  signature_blocks: Array<{ party: string; page: number; signed: 'signed' | 'unsigned' | 'unclear'; signer_name: string; date_written: string }>;
+  signature_blocks: Array<{ party: string; page: number; signed: 'signed' | 'unsigned' | 'unclear'; role: 'main' | 'exhibit'; signer_name: string; date_written: string }>;
   signature_check: 'all_signed' | 'some_unsigned' | 'none_signed' | 'unverifiable';
   audit_trail_seen: boolean;
 }
@@ -170,9 +174,8 @@ export async function classifyAndCheckSignatures(
   if (!['LOI', 'Lease', 'PSA', 'Commission Agreement', 'Amendment', 'Other'].includes(r?.doc_type)) throw new Error('classification_invalid_doc_type');
   r.type_confidence = Math.max(0, Math.min(1, Number(r.type_confidence) || 0));
   r.signature_blocks = Array.isArray(r.signature_blocks) ? r.signature_blocks : [];
-  if (!['all_signed', 'some_unsigned', 'none_signed', 'unverifiable'].includes(r.signature_check)) r.signature_check = 'unverifiable';
-  // A claim of "all signed" with no blocks listed is not evidence.
-  if (r.signature_check === 'all_signed' && !r.signature_blocks.some((b) => b.signed === 'signed')) r.signature_check = 'unverifiable';
+  // The summary is recomputed in code from the main blocks — the model's own summary is not trusted.
+  r.signature_check = summarizeSignatures(r.signature_blocks);
   return { result: r, usage };
 }
 
