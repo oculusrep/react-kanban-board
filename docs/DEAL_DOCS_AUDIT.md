@@ -216,7 +216,7 @@ Expected unpaid commission: $666,482 on RED, $94,093 on YELLOW. Scan cost ≈ $6
   from any tool, "/s/". The summary is recomputed in code from the blocks (`summarizeSignatures`), not taken from the
   model.
 - A file is only given up as unreadable after **2** worker crashes on the same bytes (one crash can be a one-off).
-- Re-check of all 30 "e." PDFs: 15 executed, 15 need review. JBR - Crabapple's lease and commission agreement now pass
+- Re-check of all 30 "e." PDFs: 16 executed, 14 need review. JBR - Crabapple's lease and commission agreement now pass
   (blank exhibit lines ignored). Remaining review causes: 7 signed but not in `_Closed/`, 6 with no signed execution
   page found (mostly scans with no text layer — worth a manual look), 1 "in-progress" LOI with no signatures,
   1 lease unreadable (Ellianos - Hinesville, crashed twice).
