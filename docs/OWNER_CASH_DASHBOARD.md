@@ -29,7 +29,7 @@ a $0.00 difference in both scenarios, and the tax reserve matched as well.
 | Gross | `payment.payment_amount` |
 | − Referral | unpaid `referral_fee_usd` (cash mode, same as the Cash tab) |
 | − Arty / Greg | `agci − Mike split` |
-| Mike commission | Mike's `payment_split.split_broker_total` (existing field). **No Mike split row → shown as "missing" and counted as $0. Never defaulted.** |
+| Mike commission | Mike's `payment_split.split_broker_total` (existing field). Status is entered, intended $0, or missing; see below. **Missing is counted as $0. Never defaulted.** |
 | House split | `gross − referral − agci` (= `computeHouseNet(.., 'cash').houseNet`) |
 
 ## Company cash vs Mike's pot
@@ -38,46 +38,80 @@ Company cash starts from the Operating book balance and counts **house split onl
 bills, the AMEX LOC loan payment, the tax reserve, Arty's draws, and referral/split money owed out on
 received payments. Arty's advance is recouped from his splits.
 
-Mike's commission is a separate pot, paid out at each period end (week or month).
+Mike's commission is a separate pot, **settled at month end**.
 
 When company cash would drop below the $20,000 cushion (`app_settings.cash_cushion_usd`), the shortfall
 is covered in this order:
-1. Mike's commission already received in that period. This is **held back**, with the bills that
-   caused the dip recorded beside it.
+1. Mike's commission already received that month. This is **held back** and added to the
+   **Owed to Mike** balance, with the bills that caused the dip recorded beside it.
 2. Then the LOC, up to the credit available.
 3. Anything left is shown as "Shortfall LOC could not cover".
 
-At period end, company cash above the cushion repays LOC draws first-in, first-out. Any LOC draw from
-the same period that is still owed is then repaid from Mike's remaining commission, which is also
-counted as held back.
+At each month end, in this order:
+1. Company cash above the cushion repays LOC draws, first-in first-out.
+2. Mike's unpaid commission repays any LOC drawn that month that is still owed. That is also held back
+   and added to Owed to Mike.
+3. Company cash still above the cushion repays **Owed to Mike**.
+4. What is left is **Available for owner draw**. It is assumed taken, so it leaves company cash and the
+   12-month total doesn't count the same dollars twice.
 
-Take-home = commission − held back. It is never negative.
+Steps 3 and 4 are capped by a look-ahead: they use only the surplus that keeps every later day in the
+horizon at or above the cushion on company flows alone (no Mike hold-back, no LOC). Without the cap, the
+page would show a draw at month end that forces an LOC draw days later. A surplus that the cap holds back
+stays in company cash and is offered again the next month.
 
-Held-back money stays with the company. It is not paid back to Mike automatically in later periods.
+- **Take-home** = Mike's split paid that month (commission − held back) + Owed to Mike repaid.
+- **Mike total available** = take-home + available for owner draw.
 
-Weekly and monthly views are separate runs, because Mike is paid at a different cadence in each. Held-back
-amounts can therefore differ between the two views. The headline numbers use the monthly view.
+Held-back money is no longer lost to Mike: it sits in Owed to Mike until the company can repay it. The
+headline shows the balance at the end of this month, the 12-month held back and repaid, and anything
+still owed after 12 months.
+
+### Weekly and monthly
+
+There is **one** run per scenario. It is recorded in segments cut at every week end and every month end,
+and both views are sums of the same segments, so a month always equals its weeks. Settlement lines
+(split paid, repayments, owner draw) land in the week that holds the month end. Before 2026-12-03 the
+week and month views were separate runs and could disagree.
 
 **Weighted pipeline** uses the same rule as the Cash tab: deals at 90% or more count at the full amount,
 and other deals count at amount × probability. This keeps the page tied out to the Cash tab, but it is not
-a straight "every deal × probability".
+a straight "every deal × probability". The deal detail shows the full gross, Mike commission and house
+split, and in the Weighted view adds the weight and the weighted amounts that are actually counted.
 
-Past-due payments are listed in red in the deal detail. They are not counted in any period, which is also
-how the Cash tab treats them.
+Past-due payments are listed in red in the deal detail with weight 0. They are not counted in any period,
+which is also how the Cash tab treats them.
 
-## Missing Mike splits
+## Not counted
 
-The page shows a banner listing every open payment that has no Mike split row. Those payments show Mike's
-commission as "missing", counted as $0 and never defaulted. Fill the gaps in on each deal's commission
-splits. Payments where Mike's split is entered as $0 are treated as a real $0.
+A "Not counted" card (and `not_counted` in the MCP JSON) lists what the Committed view leaves out:
+- **Past due:** count, gross, house split and Mike commission, plus how much of that sits on ≥90% deals.
+  These are left out of both scenarios.
+- **Pipeline below 90%:** count, gross, and the probability-weighted gross, house split and Mike
+  commission. These are left out of Committed and counted at the weighted amount in Weighted.
+- Payments after the 12-month horizon, and payments with no expected date.
+
+## Mike split: entered, intended $0, missing
+
+Each open payment gets one status:
+- **entered:** a Mike `payment_split` row with an amount. An entered $0 is a real $0.
+- **explicit_zero:** no Mike split row, but $0 is intended. This applies when Mike is not on the deal's
+  `commission_split`, or the deal is listed in `MIKE_SPLIT_INTENTIONALLY_ZERO` in `ownerCash.ts`. Today
+  that list holds one deal, **LCF - The Peach - Buckhead**: Mike confirmed his split there is $0. Entering
+  a $0 Mike split on a deal does the same thing without a code change.
+- **missing:** no Mike split row while Mike is on the deal team (or the team is unknown), or a Mike split
+  row with no amount. These are counted as $0, never guessed, and listed in the banner.
 
 ## MCP tool: `get_owner_cash` (OVIS connector)
 
 Read-only. It returns everything the dashboard shows, as JSON:
-- the headline, for Committed and Weighted;
+- the headline, for Committed and Weighted, including available for owner draw, total available and
+  Owed to Mike;
 - the weekly (8) and monthly (12) waterfalls, with held-back items and their reasons;
-- deal detail rows, by month, plus the week each payment falls in;
-- payments missing a Mike split.
+- deal detail rows, by month, with full and weighted amounts and the Mike split status, plus the week
+  each payment falls in;
+- `not_counted`;
+- payments missing a Mike split, and payments where Mike's $0 is intended.
 
 - Code: `supabase/functions/ovis-mcp/owner_cash.ts` → `computeOwnerCash` + `ownerCashReport` in
   `_shared/cashflow/ownerCash.ts`. The headline (`ownerHeadline`), the shown periods (`shownPeriods`) and

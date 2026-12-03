@@ -98,7 +98,9 @@ const WATERFALL: { section: string; rows: Row[] }[] = [
       { label: '+ Held back from Mike', get: (p) => p.heldBack, kind: 'held' },
       { label: '+ LOC drawn', get: (p) => p.locDraw },
       { label: '− LOC repaid', get: (p) => -p.locRepay },
-      { label: 'Ending company cash', get: (p) => p.endingCash, kind: 'total' },
+      { label: '− Owed to Mike repaid', get: (p) => -p.owedRepaid, kind: 'held' },
+      { label: '− Available for owner draw', get: (p) => -p.ownerDraw, kind: 'mike' },
+      { label: 'Ending company cash (after owner draw)', get: (p) => p.endingCash, kind: 'total' },
       { label: 'Surplus / (shortfall) vs cushion', get: (p) => p.surplus, kind: 'total' },
       { label: 'Shortfall LOC could not cover', get: (p) => -p.uncovered, kind: 'warn' },
       { label: 'LOC outstanding (draws for cushion)', get: (p) => p.locOutstanding, kind: 'sub' },
@@ -109,7 +111,12 @@ const WATERFALL: { section: string; rows: Row[] }[] = [
     rows: [
       { label: 'Mike commission', get: (p) => p.mikeCommission, kind: 'mike' },
       { label: '− Held back to cover company', get: (p) => -p.heldBack, kind: 'held' },
+      { label: '= Split paid', get: (p) => p.splitPaid },
+      { label: '+ Owed to Mike repaid', get: (p) => p.owedRepaid, kind: 'held' },
       { label: 'Mike take-home', get: (p) => p.takeHome, kind: 'total' },
+      { label: '+ Available for owner draw', get: (p) => p.ownerDraw, kind: 'mike' },
+      { label: 'Mike total available', get: (p) => p.totalAvailable, kind: 'total' },
+      { label: 'Owed to Mike (balance at end)', get: (p) => p.owedToMike, kind: 'sub' },
     ],
   },
 ];
@@ -163,6 +170,8 @@ export default function OwnerCashPage() {
   const heldList = (selectedPeriod ? [selectedPeriod] : periods).flatMap((p) => p.heldItems.map((h) => ({ ...h, period: p.label })));
 
   const missingInScope = oc.missingMike.filter((l) => scenario === 'pipeline' || l.committed);
+  const nc = oc.notCounted;
+  const isPipe = scenario === 'pipeline';
 
   return (
     <div className="min-h-screen py-6" style={{ backgroundColor: '#F8FAFC' }}>
@@ -211,6 +220,7 @@ export default function OwnerCashPage() {
               <AlertTriangle className="h-4 w-4" />
               {oc.missingMike.length} open payment{oc.missingMike.length === 1 ? '' : 's'} have no Mike split ({missingInScope.length} in this view).
               Mike commission shows as missing (counted $0, not guessed); house split on them still includes any unassigned share.
+              {oc.explicitZeroMike.length > 0 && ` ${oc.explicitZeroMike.length} more are an intended $0 (not missing).`}
               {showMissing ? ' Hide' : ' Show list'}
             </button>
             {showMissing && (
@@ -225,7 +235,19 @@ export default function OwnerCashPage() {
                       <td className="pr-3">{l.stage}</td>
                       <td className="pr-3 text-right">{usd(l.gross)}</td>
                       <td className="pr-3">{day(l.expectedDate)}</td>
-                      <td>{l.probability}%</td>
+                      <td className="pr-3">{l.probability}%</td>
+                      <td className="text-gray-500">{l.mikeNote}</td>
+                    </tr>
+                  ))}
+                  {oc.explicitZeroMike.map((l) => (
+                    <tr key={l.paymentId} className="text-gray-500">
+                      <td className="py-1 pr-3">{l.deal}</td>
+                      <td className="pr-3">{l.payment}</td>
+                      <td className="pr-3">{l.stage}</td>
+                      <td className="pr-3 text-right">{usd(l.gross)}</td>
+                      <td className="pr-3">{day(l.expectedDate)}</td>
+                      <td className="pr-3">{l.probability}%</td>
+                      <td>Mike $0 (intended) — {l.mikeNote}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -249,6 +271,31 @@ export default function OwnerCashPage() {
               { label: nextM?.label ?? 'Next month', value: nextM?.takeHome ?? 0 },
               { label: 'Next 12 months', value: h.mikeTakeHome.next12Months },
             ]} />
+            <p className="text-[11px] text-gray-500 mt-1">His split paid + Owed to Mike repaid.</p>
+          </Card>
+          <Card title="Available for owner draw">
+            <Trio items={[
+              { label: thisM?.label ?? 'This month', value: h.ownerDraw.thisMonth },
+              { label: nextM?.label ?? 'Next month', value: h.ownerDraw.nextMonth },
+              { label: 'Next 12 months', value: h.ownerDraw.next12Months },
+            ]} />
+            <p className="text-[11px] text-gray-500 mt-1">Company surplus at month end after the cushion, LOC repaid and Owed to Mike repaid, capped so no later day drops below the cushion. Assumed drawn.</p>
+          </Card>
+          <Card title="Mike total available (take-home + owner draw)">
+            <Trio items={[
+              { label: thisM?.label ?? 'This month', value: h.totalAvailable.thisMonth },
+              { label: nextM?.label ?? 'Next month', value: h.totalAvailable.nextMonth },
+              { label: 'Next 12 months', value: h.totalAvailable.next12Months },
+            ]} />
+          </Card>
+          <Card title="Owed to Mike">
+            <p className="text-lg font-bold" style={{ color: h.owedToMike.endOfThisMonth > 0.5 ? TERRA : NAVY }}>{usd(h.owedToMike.endOfThisMonth)}</p>
+            <p className="text-xs text-gray-600">
+              at end of {thisM?.label ?? 'this month'} · held back {usd(h.owedToMike.heldBack12Months)} and repaid {usd(h.owedToMike.repaid12Months)} over 12 months ·{' '}
+              {h.owedToMike.stillOwedAfter12Months > 0.5
+                ? <span style={{ color: RED }}>{usd(h.owedToMike.stillOwedAfter12Months)} still owed after 12 months</span>
+                : 'nothing still owed after 12 months'}
+            </p>
           </Card>
           <Card title={`Held back from Mike — ${thisM?.label ?? 'this month'}`}>
             <p className="text-lg font-bold" style={{ color: (thisM?.heldBack ?? 0) > 0.5 ? TERRA : NAVY }}>{usd(thisM?.heldBack ?? 0)}</p>
@@ -299,6 +346,24 @@ export default function OwnerCashPage() {
               )}
               {' '}· available today {usd(oc.locAvailable)}
             </p>
+          </Card>
+          <Card title={`Not counted${isPipe ? '' : ' in Committed'}`}>
+            <ul className="text-xs text-gray-700 space-y-1">
+              <li>
+                <span className="font-semibold" style={{ color: RED }}>Past due:</span> {nc.pastDue.count} payment{nc.pastDue.count === 1 ? '' : 's'} · gross {usd(nc.pastDue.gross)} · house split {usd(nc.pastDue.house)}
+                {!isPipe && <> ({nc.pastDue.committedCount} on ≥90% deals: gross {usd(nc.pastDue.committedGross)}, house {usd(nc.pastDue.committedHouse)})</>}
+              </li>
+              <li>
+                <span className="font-semibold" style={{ color: STEEL }}>Pipeline below 90%:</span> {nc.belowThreshold.count} payment{nc.belowThreshold.count === 1 ? '' : 's'} · gross {usd(nc.belowThreshold.gross)} ·
+                weighted {usd(nc.belowThreshold.weightedGross)} (house {usd(nc.belowThreshold.weightedHouse)}, Mike {usd(nc.belowThreshold.weightedMike)})
+                {isPipe ? <span className="text-gray-500"> — counted here at the weighted amount</span> : null}
+              </li>
+              {(nc.beyondHorizon.count > 0 || nc.noDateCount > 0) && (
+                <li className="text-gray-500">
+                  Also: {nc.beyondHorizon.count} after the 12-month horizon ({usd(nc.beyondHorizon.gross)}), {nc.noDateCount} with no expected date.
+                </li>
+              )}
+            </ul>
           </Card>
           <Card title="Ties out to the Cash tab">
             <p className="text-xs text-gray-600">
@@ -360,12 +425,9 @@ export default function OwnerCashPage() {
             </tbody>
           </table>
         </div>
-        {cadence === 'week' && (
-          <p className="text-xs text-gray-500">
-            Weekly view pays Mike at each week end, so held-back amounts can differ from the monthly view (which pays at month end).
-            Headline numbers use the monthly view.
-          </p>
-        )}
+        <p className="text-xs text-gray-500">
+          Weeks and months are roll-ups of one run, settled at month end, so they always agree. Payouts, repayments and the owner draw show in the week that holds the month end.
+        </p>
 
         {heldList.length > 0 && (
           <Card title={`Held back — ${selectedPeriod ? selectedPeriod.label : 'all periods shown'}`}>
@@ -411,6 +473,14 @@ export default function OwnerCashPage() {
                   <th className="px-2 py-2 text-right">Mike commission</th>
                   <th className="px-2 py-2 text-right">House split</th>
                   <th className="px-2 py-2 text-right">Prob.</th>
+                  {isPipe && (
+                    <>
+                      <th className="px-2 py-2 text-right">Weight</th>
+                      <th className="px-2 py-2 text-right">Wtd gross</th>
+                      <th className="px-2 py-2 text-right">Wtd Mike</th>
+                      <th className="px-2 py-2 text-right">Wtd house</th>
+                    </>
+                  )}
                   <th className="px-2 py-2 text-left">
                     <button className="inline-flex items-center gap-1 uppercase" onClick={() => setSortDir(sortDir === 'asc' ? 'desc' : 'asc')}>
                       Expected date {sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
@@ -428,12 +498,20 @@ export default function OwnerCashPage() {
                       <span className="text-gray-500"> · {r.payment}</span>
                     </td>
                     <td className="px-2 py-1 whitespace-nowrap">{r.stage}</td>
-                    <td className="px-2 py-1 text-right">{usd(r.wGross)}</td>
-                    <td className="px-2 py-1 text-right" style={{ color: r.mike === null ? TERRA : STEEL }}>
-                      {r.mike === null ? 'missing' : usd(r.wMike)}
+                    <td className="px-2 py-1 text-right">{usd(r.gross)}</td>
+                    <td className="px-2 py-1 text-right" style={{ color: r.mike === null ? TERRA : STEEL }} title={r.mikeNote ?? undefined}>
+                      {r.mike === null ? 'missing' : r.mikeStatus === 'explicit_zero' ? '$0 (intended)' : usd(r.mike)}
                     </td>
-                    <td className="px-2 py-1 text-right" style={{ color: STEEL }}>{usd(r.wHouse)}</td>
-                    <td className="px-2 py-1 text-right">{r.probability}%{r.weight < 1 ? ' (wtd)' : ''}</td>
+                    <td className="px-2 py-1 text-right" style={{ color: STEEL }}>{usd(r.house)}</td>
+                    <td className="px-2 py-1 text-right">{r.probability}%</td>
+                    {isPipe && (
+                      <>
+                        <td className="px-2 py-1 text-right text-gray-500">{r.pastDue ? '—' : `${Math.round(r.weight * 100)}%`}</td>
+                        <td className="px-2 py-1 text-right">{usd(r.wGross)}</td>
+                        <td className="px-2 py-1 text-right" style={{ color: r.mike === null ? TERRA : STEEL }}>{r.mike === null ? 'missing' : usd(r.wMike)}</td>
+                        <td className="px-2 py-1 text-right" style={{ color: STEEL }}>{usd(r.wHouse)}</td>
+                      </>
+                    )}
                     <td className="px-2 py-1 whitespace-nowrap">
                       {day(r.expectedDate)}
                       {r.pastDue && <span className="ml-1 font-semibold" style={{ color: RED }}>PAST DUE {r.daysPastDue}d</span>}
@@ -446,14 +524,14 @@ export default function OwnerCashPage() {
                 ))}
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-3 py-4 text-center text-gray-500">No payments in this view.</td>
+                    <td colSpan={isPipe ? 13 : 9} className="px-3 py-4 text-center text-gray-500">No payments in this view.</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
           <p className="px-3 py-2 text-[11px] text-gray-500 border-t" style={{ borderColor: SLATE }}>
-            Amounts are as counted in the selected scenario (weighted where marked). Past-due payments are listed for follow-up but not counted
+            Gross, Mike and house are full payment amounts{isPipe ? '; the Wtd columns are what the Weighted pipeline counts (≥90% at 100%, others × probability)' : ''}. Past-due payments are listed for follow-up but not counted
             in any period, same as the Cash tab.{oc.noDateCount > 0 ? ` ${oc.noDateCount} open payment(s) have no expected date and are not counted.` : ''}
           </p>
         </div>
