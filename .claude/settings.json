@@ -5,7 +5,8 @@
       "Bash(git push:*)",
       "Bash(git merge:*)",
       "Bash(supabase functions deploy:*)",
-      "Bash(npx supabase functions deploy:*)"
+      "Bash(npx supabase functions deploy:*)",
+      "Bash(npx -y supabase@2.122.1 functions deploy ovis-mcp:*)"
     ]
   },
   "outputStyle": "Concise"
