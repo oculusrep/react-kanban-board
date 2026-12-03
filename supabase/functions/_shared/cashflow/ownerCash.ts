@@ -441,3 +441,192 @@ export function computeOwnerCash(data: CashData, today: string): OwnerCash {
     noDateCount: noDate,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Views shared by the dashboard (OwnerCashPage) and ovis-mcp get_owner_cash — one copy, so they match.
+// ---------------------------------------------------------------------------
+
+export const WEEKS_SHOWN = 8;
+
+/** Periods the dashboard shows: 8 weeks or 12 months. */
+export function shownPeriods(sc: OwnerScenarioResult, cadence: Cadence): OwnerPeriod[] {
+  return cadence === 'month' ? sc.month.periods : sc.week.periods.slice(0, WEEKS_SHOWN);
+}
+
+/** Headline numbers (monthly run). */
+export function ownerHeadline(oc: OwnerCash, scenario: OwnerScenario) {
+  const sc = oc[scenario];
+  const months = sc.month.periods;
+  const thisM = months[0];
+  const nextM = months[1];
+  const sum = (f: (p: OwnerPeriod) => number) => months.reduce((t, p) => t + f(p), 0);
+  const draws = sc.month.locDraws;
+  const stillOwed = months[months.length - 1]?.locOutstanding ?? 0;
+  const lastRepay = draws.reduce<string | null>((m, d) => (d.repaidOn && (!m || d.repaidOn > m) ? d.repaidOn : m), null);
+  return {
+    thisMonth: thisM ?? null,
+    nextMonth: nextM ?? null,
+    mikeCommission: { thisMonth: thisM?.mikeCommission ?? 0, nextMonth: nextM?.mikeCommission ?? 0, next12Months: sum((p) => p.mikeCommission) },
+    mikeTakeHome: { thisMonth: thisM?.takeHome ?? 0, nextMonth: nextM?.takeHome ?? 0, next12Months: sum((p) => p.takeHome) },
+    heldBackThisMonth: { amount: thisM?.heldBack ?? 0, items: thisM?.heldItems ?? [] },
+    company: { houseThisMonth: thisM?.houseIn ?? 0, surplusThisMonth: thisM?.surplus ?? 0, house12Months: sum((p) => p.houseIn) },
+    loc: {
+      loan: oc.locLoan,
+      available: oc.locAvailable,
+      newDraws: draws.length,
+      peak: sc.month.locPeak,
+      stillOwedAfter12Months: stillOwed,
+      repaidBy: draws.length && stillOwed <= 0.5 ? lastRepay : null,
+    },
+    tieOut: {
+      ...sc.tieOut,
+      house: sc.lines.reduce((t, l) => t + l.wHouse, 0),
+      mike: sc.lines.reduce((t, l) => t + l.wMike, 0),
+    },
+  };
+}
+
+export type DetailRow = PaymentLine & { weight: number; wGross: number; wMike: number; wHouse: number; periodLabel: string; periodKey: string };
+
+/** Deal detail rows for a scenario and cadence: past-due first (not counted), then counted payments in the shown periods. */
+export function dealDetailRows(oc: OwnerCash, scenario: OwnerScenario, cadence: Cadence): DetailRow[] {
+  const sc = oc[scenario];
+  const periods = shownPeriods(sc, cadence);
+  const periodOf = (d: string) => periods.find((p) => d >= p.start && d <= p.end);
+  const counted: DetailRow[] = [];
+  for (const l of sc.lines) {
+    const p = periodOf(l.expectedDate!);
+    if (p) counted.push({ ...l, periodLabel: p.label, periodKey: p.key });
+  }
+  const pastDue: DetailRow[] = oc.pastDue
+    .filter((l) => scenario === 'pipeline' || l.committed)
+    .map((l) => ({ ...l, weight: 1, wGross: l.gross, wMike: l.mike ?? 0, wHouse: l.house, periodLabel: 'Past due (not counted)', periodKey: 'pastdue' }));
+  return [...pastDue, ...counted];
+}
+
+// ---------------------------------------------------------------------------
+// JSON report (ovis-mcp get_owner_cash)
+// ---------------------------------------------------------------------------
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+function periodJson(p: OwnerPeriod) {
+  return {
+    period: p.label,
+    start: p.start,
+    end: p.end,
+    company: {
+      starting_cash: r2(p.startCash),
+      house_split_in: r2(p.houseIn),
+      arty_advance_recouped: r2(p.advanceRecouped),
+      scheduled_bills: r2(p.bills),
+      amex_loc_loan_payment: r2(p.locLoan),
+      tax_reserve: r2(p.tax),
+      arty_draws: r2(p.artyDraws),
+      referral_and_split_owed_out: r2(p.owedOut),
+      gap_below_cushion_before_cover: r2(-p.need),
+      held_back_from_mike: r2(p.heldBack),
+      loc_drawn: r2(p.locDraw),
+      loc_repaid: r2(p.locRepay),
+      ending_cash: r2(p.endingCash),
+      surplus_or_shortfall_vs_cushion: r2(p.surplus),
+      shortfall_loc_could_not_cover: r2(p.uncovered),
+      loc_outstanding: r2(p.locOutstanding),
+    },
+    mike: {
+      commission: r2(p.mikeCommission),
+      held_back: r2(p.heldBack),
+      take_home: r2(p.takeHome),
+      held_back_items: p.heldItems.map((h) => ({ date: h.date, amount: r2(h.amount), reason: h.reason })),
+    },
+  };
+}
+
+function lineJson(l: PaymentLine) {
+  return {
+    deal: l.deal,
+    payment: l.payment,
+    stage: l.stage,
+    gross: r2(l.gross),
+    probability: l.probability,
+    expected_date: l.expectedDate,
+    past_due: l.pastDue,
+  };
+}
+
+function scenarioJson(oc: OwnerCash, scenario: OwnerScenario) {
+  const sc = oc[scenario];
+  const h = ownerHeadline(oc, scenario);
+  return {
+    headline: {
+      mike_commission: { this_month: r2(h.mikeCommission.thisMonth), next_month: r2(h.mikeCommission.nextMonth), next_12_months: r2(h.mikeCommission.next12Months) },
+      mike_take_home: { this_month: r2(h.mikeTakeHome.thisMonth), next_month: r2(h.mikeTakeHome.nextMonth), next_12_months: r2(h.mikeTakeHome.next12Months) },
+      held_back_this_month: {
+        amount: r2(h.heldBackThisMonth.amount),
+        items: h.heldBackThisMonth.items.map((i) => ({ date: i.date, amount: r2(i.amount), reason: i.reason })),
+      },
+      company: {
+        house_split_this_month: r2(h.company.houseThisMonth),
+        surplus_or_shortfall_this_month: r2(h.company.surplusThisMonth),
+        house_split_next_12_months: r2(h.company.house12Months),
+      },
+      line_of_credit: {
+        loan: h.loc.loan
+          ? { name: h.loc.loan.name, drawn: h.loc.loan.balance === null ? null : r2(h.loc.loan.balance), expected_repaid: h.loc.loan.payoffDate, warning: h.loc.loan.warning ?? null }
+          : null,
+        available_today: r2(h.loc.available),
+        new_draws_to_hold_cushion: h.loc.newDraws,
+        new_draws_peak: r2(h.loc.peak),
+        new_draws_repaid_by: h.loc.repaidBy,
+        new_draws_still_owed_after_12_months: r2(h.loc.stillOwedAfter12Months),
+      },
+      tie_out_to_cash_tab: {
+        cash_tab_commission: r2(h.tieOut.cashModelCommission),
+        house_split: r2(h.tieOut.house),
+        mike_commission: r2(h.tieOut.mike),
+        difference: r2(h.tieOut.diff),
+        tax_reserve_12_months: r2(h.tieOut.taxTotal),
+      },
+    },
+    weekly: shownPeriods(sc, 'week').map(periodJson),
+    monthly: shownPeriods(sc, 'month').map(periodJson),
+    deal_detail: {
+      by_month: dealDetailRows(oc, scenario, 'month').map((r) => ({
+        ...lineJson(r),
+        mike_commission: r.mike === null ? null : r2(r.wMike),
+        mike_split_missing: r.mike === null,
+        house_split: r2(r.wHouse),
+        gross_counted: r2(r.wGross),
+        weight: r.weight,
+        date_source: r.dateSource === 'broker_override' ? 'broker_override' : r.dateSource === 'critical_date' ? 'auto (critical date)' : 'auto',
+        days_past_due: r.daysPastDue,
+        period: r.periodLabel,
+      })),
+      week_period_of_each_payment: dealDetailRows(oc, scenario, 'week')
+        .filter((r) => r.periodKey !== 'pastdue')
+        .map((r) => ({ deal: r.deal, payment: r.payment, week: r.periodLabel })),
+    },
+  };
+}
+
+/** Everything the Owner Cash dashboard shows, as JSON. */
+export function ownerCashReport(oc: OwnerCash) {
+  return {
+    today_et: oc.today,
+    horizon_end: oc.end,
+    cushion: r2(oc.cushion),
+    starting_operating_balance: r2(oc.startBalance),
+    committed: scenarioJson(oc, 'committed'),
+    weighted_pipeline: scenarioJson(oc, 'pipeline'),
+    missing_mike_split: oc.missingMike.map((l) => ({ ...lineJson(l), committed: l.committed })),
+    open_payments_without_expected_date: oc.noDateCount,
+    notes: [
+      'Read-only. Same calculation code as the Owner Cash dashboard (/admin/owner-cash): supabase/functions/_shared/cashflow/ownerCash.ts.',
+      'Company cash runs on house split only (gross − unpaid referral − all broker splits). Mike commission = his existing payment_split; missing splits are null, counted as $0, never guessed.',
+      'A dip below the cushion is covered first by Mike commission received in that period (held back), then the LOC. LOC drawn in a period and still owed at its end is repaid from Mike\'s remaining commission (also held back). Take-home is never negative; held-back money is not repaid to Mike later.',
+      'Weighted pipeline = deals ≥90% at full amount, others × probability (same as the Cash tab). Weekly view pays Mike each week, so held-back can differ from the monthly view; headline uses monthly.',
+      'Past-due payments are listed in deal detail but not counted in any period (same as the Cash tab).',
+      'All dates Eastern; amounts in dollars.',
+    ],
+  };
+}

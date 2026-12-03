@@ -5,11 +5,13 @@ import { useCashData } from '../components/cashflow/useCashData';
 import { todayET } from '../../supabase/functions/_shared/cashflow/calendar.ts';
 import {
   computeOwnerCash,
+  dealDetailRows,
+  ownerHeadline,
+  shownPeriods,
+  WEEKS_SHOWN,
   type Cadence,
-  type CountedLine,
   type OwnerPeriod,
   type OwnerScenario,
-  type PaymentLine,
 } from '../../supabase/functions/_shared/cashflow/ownerCash.ts';
 
 /**
@@ -23,7 +25,6 @@ const STEEL = '#4A6B94';
 const SLATE = '#8FA9C8';
 const TERRA = '#A27B5C';
 const RED = '#B91C1C';
-const WEEKS_SHOWN = 8;
 
 const usd = (n: number) =>
   (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -139,32 +140,17 @@ export default function OwnerCashPage() {
   if (!oc) return null;
 
   const sc = oc[scenario];
-  const months = sc.month.periods;
-  const run = cadence === 'month' ? sc.month : sc.week;
-  const periods = cadence === 'month' ? run.periods : run.periods.slice(0, WEEKS_SHOWN);
-  const thisM = months[0];
-  const nextM = months[1];
-  const sum = (f: (p: OwnerPeriod) => number) => months.reduce((t, p) => t + f(p), 0);
-
-  // LOC draws needed to hold the cushion (monthly run).
+  const periods = shownPeriods(sc, cadence);
+  const h = ownerHeadline(oc, scenario);
+  const thisM = h.thisMonth;
+  const nextM = h.nextMonth;
   const draws = sc.month.locDraws;
-  const peakOutstanding = sc.month.locPeak;
-  const stillOwed = months[months.length - 1]?.locOutstanding ?? 0;
-  const lastRepay = draws.reduce<string | null>((m, d) => (d.repaidOn && (!m || d.repaidOn > m) ? d.repaidOn : m), null);
+  const peakOutstanding = h.loc.peak;
+  const stillOwed = h.loc.stillOwedAfter12Months;
+  const lastRepay = h.loc.repaidBy;
 
-  // Deal detail rows
-  const periodOf = (d: string) => periods.find((p) => d >= p.start && d <= p.end);
-  type DetailRow = (CountedLine | (PaymentLine & { weight: number; wGross: number; wMike: number; wHouse: number })) & { periodLabel: string; periodKey: string };
-  const counted: DetailRow[] = sc.lines
-    .map((l) => {
-      const p = periodOf(l.expectedDate!);
-      return p ? { ...l, periodLabel: p.label, periodKey: p.key } : null;
-    })
-    .filter((x): x is DetailRow => !!x);
-  const pastDue: DetailRow[] = oc.pastDue
-    .filter((l) => scenario === 'pipeline' || l.committed)
-    .map((l) => ({ ...l, weight: 1, wGross: l.gross, wMike: l.mike ?? 0, wHouse: l.house, periodLabel: 'Past due (not counted)', periodKey: 'pastdue' }));
-  const allRows = [...pastDue, ...counted];
+  const allRows = dealDetailRows(oc, scenario, cadence);
+  const pastDue = allRows.filter((r) => r.periodKey === 'pastdue');
   const stages = [...new Set(allRows.map((r) => r.stage))].sort();
   const rows = allRows
     .filter((r) => period === 'all' || r.periodKey === period)
@@ -254,14 +240,14 @@ export default function OwnerCashPage() {
             <Trio items={[
               { label: thisM?.label ?? 'This month', value: thisM?.mikeCommission ?? 0 },
               { label: nextM?.label ?? 'Next month', value: nextM?.mikeCommission ?? 0 },
-              { label: 'Next 12 months', value: sum((p) => p.mikeCommission) },
+              { label: 'Next 12 months', value: h.mikeCommission.next12Months },
             ]} />
           </Card>
           <Card title="Mike take-home">
             <Trio items={[
               { label: thisM?.label ?? 'This month', value: thisM?.takeHome ?? 0 },
               { label: nextM?.label ?? 'Next month', value: nextM?.takeHome ?? 0 },
-              { label: 'Next 12 months', value: sum((p) => p.takeHome) },
+              { label: 'Next 12 months', value: h.mikeTakeHome.next12Months },
             ]} />
           </Card>
           <Card title={`Held back from Mike — ${thisM?.label ?? 'this month'}`}>
@@ -287,7 +273,7 @@ export default function OwnerCashPage() {
                 <p className="text-lg font-bold" style={{ color: (thisM?.surplus ?? 0) < -0.5 ? RED : NAVY }}>{usd(thisM?.surplus ?? 0)}</p>
               </div>
             </div>
-            <p className="text-xs text-gray-500 mt-1">House split next 12 months: {usd(sum((p) => p.houseIn))}</p>
+            <p className="text-xs text-gray-500 mt-1">House split next 12 months: {usd(h.company.house12Months)}</p>
           </Card>
           <Card title="Line of credit">
             {oc.locLoan ? (
@@ -316,8 +302,8 @@ export default function OwnerCashPage() {
           </Card>
           <Card title="Ties out to the Cash tab">
             <p className="text-xs text-gray-600">
-              Commission cash the Cash tab counts: <b>{usd(sc.tieOut.cashModelCommission)}</b> = house {usd(sc.lines.reduce((t, l) => t + l.wHouse, 0))} + Mike{' '}
-              {usd(sc.lines.reduce((t, l) => t + l.wMike, 0))}{' '}
+              Commission cash the Cash tab counts: <b>{usd(sc.tieOut.cashModelCommission)}</b> = house {usd(h.tieOut.house)} + Mike{' '}
+              {usd(h.tieOut.mike)}{' '}
               {Math.abs(sc.tieOut.diff) < 0.5 ? <span style={{ color: STEEL }}>✓</span> : <span style={{ color: RED }}>off by {usd(sc.tieOut.diff)}</span>}
             </p>
             <p className="text-xs text-gray-600 mt-1">Tax reserve (same as Cash tab): {usd(sc.tieOut.taxTotal)} over 12 months.</p>

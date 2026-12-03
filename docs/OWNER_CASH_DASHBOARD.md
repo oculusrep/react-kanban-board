@@ -70,3 +70,18 @@ how the Cash tab treats them.
 The page shows a banner listing every open payment that has no Mike split row. Those payments show Mike's
 commission as "missing", counted as $0 and never defaulted. Fill the gaps in on each deal's commission
 splits. Payments where Mike's split is entered as $0 are treated as a real $0.
+
+## MCP tool: `get_owner_cash` (OVIS connector)
+
+Read-only. It returns everything the dashboard shows, as JSON:
+- the headline, for Committed and Weighted;
+- the weekly (8) and monthly (12) waterfalls, with held-back items and their reasons;
+- deal detail rows, by month, plus the week each payment falls in;
+- payments missing a Mike split.
+
+- Code: `supabase/functions/ovis-mcp/owner_cash.ts` → `computeOwnerCash` + `ownerCashReport` in
+  `_shared/cashflow/ownerCash.ts`. The headline (`ownerHeadline`), the shown periods (`shownPeriods`) and
+  the deal detail (`dealDetailRows`) are the same functions the page calls, so the numbers match.
+- Access: an OAuth caller must be Mike's auth user **and** pass `is_admin()`, checked as the caller. This is
+  the same gate as `OwnerRoute`. The static token acts for the owner.
+- Goes live only when `ovis-mcp` is redeployed: `supabase functions deploy ovis-mcp`.
