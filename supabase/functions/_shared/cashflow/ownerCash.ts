@@ -183,7 +183,17 @@ export interface OwnerCash {
   cushion: number;
   startBalance: number;
   locAvailable: number;
-  locLoan: { name: string; balance: number | null; payoffDate: string | null; warning?: string } | null;
+  locLoan: {
+    name: string;
+    source: 'dated_schedule' | 'qbo_balance';
+    /** Still to pay: lender schedule from today (dated) or QBO liability (legacy). */
+    balance: number | null;
+    payoffDate: string | null;
+    lenderPrincipal: number | null;
+    qboBalance: number | null;
+    principalVsQbo: number | null;
+    warning?: string;
+  } | null;
   committed: OwnerScenarioResult;
   pipeline: OwnerScenarioResult;
   pastDue: PaymentLine[];
@@ -546,8 +556,8 @@ export function computeOwnerCash(data: CashData, today: string): OwnerCash {
   const locAvailable = data.credit.filter((c) => c.active).reduce((t, c) => t + (Number(c.available) || 0), 0);
   const advanceNow = summary.arty.advanceNow ?? 0;
   const { lines, noDate } = paymentLines(data, today);
-  // The AMEX LOC loan is the scheduled payment that stops at payoff of a QBO liability.
-  const locLoanNames = new Set(data.scheduled.filter((s) => s.payoff_qb_account_id).map((s) => s.name));
+  // The AMEX LOC loan: a scheduled payment with a dated lender schedule (or, legacy, a QBO-payoff link).
+  const locLoanNames = new Set(data.scheduled.filter((s) => s.payoff_qb_account_id || (s.installments?.length ?? 0) > 0).map((s) => s.name));
   const nonCommission = summary.rawEvents.filter((e) => e.kind !== 'commission');
   const monthPeriods = buildPeriods(today, end, 'month');
   const periodOf = (d: string, ps: { key: string; start: string; end: string }[]) => ps.find((p) => d >= p.start && d <= p.end)?.key ?? '';
@@ -650,7 +660,18 @@ export function computeOwnerCash(data: CashData, today: string): OwnerCash {
     cushion: data.cushion,
     startBalance: summary.startBalance,
     locAvailable,
-    locLoan: loan ? { name: loan.name, balance: loan.balance, payoffDate: loan.payoffDate, warning: loan.warning } : null,
+    locLoan: loan
+      ? {
+          name: loan.name,
+          source: loan.source,
+          balance: loan.balance,
+          payoffDate: loan.payoffDate,
+          lenderPrincipal: loan.lenderPrincipal ?? null,
+          qboBalance: loan.source === 'dated_schedule' ? loan.qboBalance ?? null : loan.balance,
+          principalVsQbo: loan.principalVsQbo ?? null,
+          warning: loan.warning,
+        }
+      : null,
     committed: run('committed'),
     pipeline: run('pipeline'),
     pastDue,
@@ -847,7 +868,16 @@ function scenarioJson(oc: OwnerCash, scenario: OwnerScenario) {
       },
       line_of_credit: {
         loan: h.loc.loan
-          ? { name: h.loc.loan.name, drawn: h.loc.loan.balance === null ? null : r2(h.loc.loan.balance), expected_repaid: h.loc.loan.payoffDate, warning: h.loc.loan.warning ?? null }
+          ? {
+              name: h.loc.loan.name,
+              source: h.loc.loan.source,
+              still_to_pay: h.loc.loan.balance === null ? null : r2(h.loc.loan.balance),
+              expected_repaid: h.loc.loan.payoffDate,
+              lender_principal: h.loc.loan.lenderPrincipal === null ? null : r2(h.loc.loan.lenderPrincipal),
+              qbo_liability: h.loc.loan.qboBalance === null ? null : r2(h.loc.loan.qboBalance),
+              principal_vs_qbo: h.loc.loan.principalVsQbo === null ? null : r2(h.loc.loan.principalVsQbo),
+              warning: h.loc.loan.warning ?? null,
+            }
           : null,
         available_today: r2(h.loc.available),
         new_draws_to_hold_cushion: h.loc.newDraws,

@@ -35,17 +35,35 @@ export interface OwedItem {
   qbBillId?: string;
 }
 
-/** A scheduled payment that stops at payoff of a QBO liability (e.g. the AMEX LOC loan). */
+/**
+ * A loan repayment (e.g. the AMEX LOC loan).
+ *  - source 'dated_schedule': the lender's dated installments drive the payments. The QBO liability is
+ *    shown beside it for reconciliation only (principalVsQbo).
+ *  - source 'qbo_balance' (legacy): a flat payment that stops once the linked QBO liability is paid off.
+ */
 export interface PayoffSchedule {
   name: string;
-  qbAccountId: string;
-  /** QBO liability balance (positive = owed); null if the snapshot doesn't have it. */
+  source: 'dated_schedule' | 'qbo_balance';
+  /** QBO liability account (driver for 'qbo_balance'; reconciliation only for 'dated_schedule'). */
+  qbAccountId: string | null;
+  /**
+   * What is still to be paid: for 'dated_schedule' the sum of installments due from today; for
+   * 'qbo_balance' the QBO liability balance. Null if unknown.
+   */
   balance: number | null;
-  /** Date of the final (remainder) payment within the horizon, or null if not paid off in the horizon. */
+  /** Date of the final payment, or null if not paid off in the horizon. */
   payoffDate: string | null;
   lastPayment: number | null;
-  /** Remaining balance after the horizon (0 once paid off). */
+  /** Still to be paid after the horizon (0 once paid off). */
   remainingAfter: number | null;
+  /** Dated schedule: lender totals over the whole schedule. */
+  scheduleTotal?: number;
+  lenderPrincipal?: number | null;
+  lenderFees?: number | null;
+  /** Dated schedule: QBO liability balance (positive = owed), for reconciliation. */
+  qboBalance?: number | null;
+  /** Dated schedule: lender principal − QBO liability (non-zero = the books and the lender disagree). */
+  principalVsQbo?: number | null;
   warning?: string;
 }
 
@@ -146,6 +164,56 @@ export function buildCashEvents(
   const payoffs: PayoffSchedule[] = [];
   for (const s of data.scheduled) {
     if (!s.active) continue;
+
+    // Dated schedule (e.g. the AMEX LOC repayment schedule): the installments ARE the payments.
+    // No day_of_month, flat amount or QBO-balance payoff — the QBO liability is reconciliation only.
+    if (s.installments && s.installments.length > 0) {
+      const inst = s.installments;
+      const last = inst[inst.length - 1];
+      const due = inst.filter((i) => i.due_date >= today);
+      const qboRaw = s.reconcile_qb_account_id ? balanceById.get(s.reconcile_qb_account_id) : undefined;
+      const qboBalance = qboRaw === undefined ? null : Math.abs(qboRaw);
+      const principal = s.lender_principal === null || s.lender_principal === undefined ? null : Number(s.lender_principal);
+      const principalVsQbo = principal !== null && qboBalance !== null ? principal - qboBalance : null;
+      payoffs.push({
+        name: s.name,
+        source: 'dated_schedule',
+        qbAccountId: s.reconcile_qb_account_id ?? null,
+        balance: due.reduce((t, i) => t + i.amount, 0),
+        payoffDate: last.due_date >= today && last.due_date <= end ? last.due_date : null,
+        lastPayment: last.amount,
+        remainingAfter: inst.filter((i) => i.due_date > end).reduce((t, i) => t + i.amount, 0),
+        scheduleTotal: inst.reduce((t, i) => t + i.amount, 0),
+        lenderPrincipal: principal,
+        lenderFees: s.lender_fees === null || s.lender_fees === undefined ? null : Number(s.lender_fees),
+        qboBalance,
+        principalVsQbo,
+        warning:
+          principalVsQbo !== null && Math.abs(principalVsQbo) >= 0.5
+            ? `Lender principal ${fmt2(principal!)} vs QBO liability ${fmt2(qboBalance!)} — ${fmt2(Math.abs(principalVsQbo))} ${principalVsQbo > 0 ? 'more owed to the lender than the books show' : 'less owed to the lender than the books show'}`
+            : undefined,
+      });
+      for (const i of due) {
+        if (i.due_date > end) break;
+        const entered = findEntered(s.qb_payee_names, i.due_date, i.amount);
+        raw.push({
+          date: i.due_date,
+          kind: s.kind === 'draw' ? 'draw' : 'scheduled',
+          label: s.name,
+          amount: -i.amount,
+          detail: entered
+            ? `already in QBO — ${entered.payee} ${fmt2(-Number(entered.amount))} on ${entered.txn_date}`
+            : i.due_date === last.due_date
+              ? `final payment — pays off ${s.name} (lender schedule)`
+              : 'lender schedule',
+          skipped: !!entered,
+          // Loan repayment: mostly principal (not expense), as before.
+          expense: false,
+        });
+      }
+      continue;
+    }
+
     const until = s.end_date && s.end_date < end ? s.end_date : end;
     const dates = s.every_n_weeks && s.scheduled_date
       ? weeklyOccurrences(s.scheduled_date, s.every_n_weeks, today, until)
@@ -171,7 +239,7 @@ export function buildCashEvents(
       warning = 'No amount — enter one or link a QBO account';
     }
 
-    // Payoff: stop once the linked liability is paid; the last payment is the remainder.
+    // Legacy payoff: stop once the linked liability is paid; the last payment is the remainder.
     let remaining: number | null = null;
     let payoff: PayoffSchedule | null = null;
     if (s.payoff_qb_account_id) {
@@ -179,6 +247,7 @@ export function buildCashEvents(
       remaining = bal === undefined ? null : Math.abs(bal);
       payoff = {
         name: s.name,
+        source: 'qbo_balance',
         qbAccountId: s.payoff_qb_account_id,
         balance: remaining,
         payoffDate: null,

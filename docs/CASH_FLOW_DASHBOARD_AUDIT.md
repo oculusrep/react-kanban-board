@@ -814,3 +814,42 @@ Sortable, with stage and broker filters.
   payments.
 - **Generate payments** (No-payments rows) calls the same `generate_payments_for_deal` RPC as the
   Payments tab, so it uses the deal's `number_of_payments` and its commission splits.
+
+## AMEX LOC dated schedule (2026-12-03)
+
+The "AMEX Line of Credit loan" payment used to be a flat $11,523.77 on the 14th, stopped once the QBO
+liability (account 1150040002) was paid off. That put the payoff in June 2027. It now follows AMEX's own
+repayment schedule (principal + fee per payment), stored as dated rows:
+
+| Due | Amount |
+|---|---|
+| 2026-12-14 | 11,373.77 |
+| 2027-01-13 | 11,373.77 |
+| 2027-02-13 | 11,373.77 |
+| 2027-03-16 | 11,373.61 |
+| 2027-04-13 | 9,040.43 |
+| 2027-05-14 | 9,040.43 |
+| 2027-06-13 | 6,390.43 |
+| 2027-07-14 | 4,290.43 |
+| 2027-08-13 | 4,290.43 |
+| 2027-09-13 | 4,290.19 |
+| 2027-10-14 | 606.59 |
+| **Total** | **83,443.85** (principal 76,107.63 + fees 7,336.22) |
+
+Payoff is 2027-10-14.
+
+- Migration `20261203123915_amex_loc_dated_schedule.sql`:
+  - adds `scheduled_payment_installment` (dated amounts, admin read-only, written by migration);
+  - adds `scheduled_payment.lender_principal`, `lender_fees` and `reconcile_qb_account_id`;
+  - clears `payoff_qb_account_id` on the AMEX row.
+- `buildCashEvents`: a scheduled payment with installments uses them and nothing else. Its day of month,
+  flat amount and QBO payoff are ignored. Installments already entered in QBO (by `qb_payee_names`) are
+  still deduped. The old balance-driven payoff remains for any other row that still has
+  `payoff_qb_account_id`.
+- `PayoffSchedule.source = 'dated_schedule'` carries the amount still to pay on the schedule, the lender
+  principal and fees, the QBO liability, and `principalVsQbo`.
+- **Flag:** the lender principal ($76,107.63) is $3,426.26 more than the QBO liability ($72,681.37).
+  The Cash tab "LOC payoff" tile shows it in terracotta. `get_cash_position` returns it as
+  `line_of_credit.loan_payoff.principal_vs_qbo`, and `get_owner_cash` returns it in the headline
+  `line_of_credit.loan`. The books are not changed. Reconcile the gap in QBO.
+- Both `get_cash_position` and `get_owner_cash` read the same `buildCashEvents`, so both use the schedule.

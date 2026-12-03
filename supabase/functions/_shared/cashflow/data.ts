@@ -37,6 +37,21 @@ export interface ScheduledPayment {
   advance_broker_id: string | null;
   active: boolean;
   notes: string | null;
+  /** Lender schedule totals (loan rows with dated installments). */
+  lender_principal: number | null;
+  lender_fees: number | null;
+  /** QBO liability shown beside the schedule for reconciliation only (does not drive payments). */
+  reconcile_qb_account_id: string | null;
+  /** Dated installments, sorted by due_date. When non-empty they ARE the schedule. */
+  installments: ScheduledInstallment[];
+}
+
+/** One dated payment of a scheduled payment (e.g. the AMEX LOC repayment schedule). */
+export interface ScheduledInstallment {
+  due_date: string;
+  amount: number;
+  principal: number | null;
+  fee: number | null;
 }
 
 /** A QBO bank-register line (GeneralLedger), captured with the balance snapshot. */
@@ -199,10 +214,30 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
   const { data: sched, error: schedErr } = await supabase
     .from("scheduled_payment")
     .select(
-      "id, name, kind, day_of_month, scheduled_date, amount, qb_account_id, qb_payee_names, every_n_weeks, end_date, payoff_qb_account_id, advance_broker_id, active, notes",
+      "id, name, kind, day_of_month, scheduled_date, amount, qb_account_id, qb_payee_names, every_n_weeks, end_date, payoff_qb_account_id, advance_broker_id, active, notes, lender_principal, lender_fees, reconcile_qb_account_id",
     )
     .order("name");
   if (schedErr) throw schedErr;
+  const { data: inst, error: instErr } = await supabase
+    .from("scheduled_payment_installment")
+    .select("scheduled_payment_id, due_date, amount, principal, fee")
+    .order("due_date");
+  if (instErr) throw instErr;
+  const instBy = new Map<string, ScheduledInstallment[]>();
+  for (const r of (inst || []) as (ScheduledInstallment & { scheduled_payment_id: string })[]) {
+    const list = instBy.get(r.scheduled_payment_id) || [];
+    list.push({
+      due_date: r.due_date,
+      amount: Number(r.amount),
+      principal: r.principal === null ? null : Number(r.principal),
+      fee: r.fee === null ? null : Number(r.fee),
+    });
+    instBy.set(r.scheduled_payment_id, list);
+  }
+  const scheduled: ScheduledPayment[] = ((sched || []) as Omit<ScheduledPayment, "installments">[]).map((r) => ({
+    ...r,
+    installments: instBy.get(r.id) || [],
+  }));
 
   // Bank-register lines from the same refresh batch (same fetched_at) — keeps the
   // "today vs. after future entries" split consistent with the balances shown.
@@ -357,7 +392,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
     balances,
     balancesFetchedAt,
     bankTxns,
-    scheduled: (sched || []) as ScheduledPayment[],
+    scheduled,
     payments,
     splits,
     splitBills,

@@ -202,12 +202,19 @@ export function ScheduledPaymentsEditor({ rows, accounts, onChanged }: Props) {
                     {r.qb_payee_names && r.qb_payee_names.length > 0 && <div className="cf-faint">QBO payee: {r.qb_payee_names.join(', ')}</div>}
                   </td>
                   <td className="cf-num whitespace-nowrap">
-                    {r.every_n_weeks ? `every ${r.every_n_weeks}w from ${r.scheduled_date}` : r.day_of_month ? `day ${r.day_of_month}` : r.scheduled_date}
+                    {r.installments?.length ? (
+                      <>
+                        dated schedule · {r.installments.length} payments
+                        <div className="cf-faint">{r.installments[0].due_date} → {r.installments[r.installments.length - 1].due_date}</div>
+                      </>
+                    ) : r.every_n_weeks ? `every ${r.every_n_weeks}w from ${r.scheduled_date}` : r.day_of_month ? `day ${r.day_of_month}` : r.scheduled_date}
                     {r.end_date && <div className="cf-faint">until {r.end_date}</div>}
                     {r.payoff_qb_account_id && <div className="cf-faint">until paid off</div>}
                   </td>
                   <td className="r">
-                    {r.qb_account_id
+                    {r.installments?.length
+                      ? <span className="cf-muted">lender schedule <Money v={r.installments.reduce((t, i) => t + i.amount, 0)} cents /></span>
+                      : r.qb_account_id
                       ? <span className="cf-muted">QBO bal: {linked ?? r.qb_account_id}</span>
                       : r.amount !== null ? <Money v={Number(r.amount)} cents /> : <span className="cf-warn">no amount</span>}
                   </td>

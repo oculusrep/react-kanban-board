@@ -326,7 +326,11 @@ export default function OwnerCashPage() {
             {oc.locLoan ? (
               <p className="text-sm" style={{ color: NAVY }}>
                 <span className="font-semibold">{oc.locLoan.name}:</span>{' '}
-                {oc.locLoan.balance === null ? 'balance unknown' : `${usd(oc.locLoan.balance)} drawn`} · expected repaid{' '}
+                {oc.locLoan.balance === null
+                  ? 'balance unknown'
+                  : oc.locLoan.source === 'dated_schedule'
+                    ? `${usd(oc.locLoan.balance)} left on the AMEX schedule`
+                    : `${usd(oc.locLoan.balance)} drawn`}{' '}· expected repaid{' '}
                 <span className="font-semibold">{oc.locLoan.payoffDate ? day(oc.locLoan.payoffDate) : 'not within 12 months'}</span>
                 {oc.locLoan.warning && <span className="block text-xs" style={{ color: TERRA }}>{oc.locLoan.warning}</span>}
               </p>

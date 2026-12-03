@@ -27,8 +27,20 @@ export function SteadyPayStrip({ p }: { p: ProjectionBundle }) {
         <div className="cf-label">LOC payoff</div>
         <div className="v">{loc ? (loc.payoffDate ? loc.payoffDate.slice(0, 7) : loc.warning ? '—' : '> 12 mo') : '—'}</div>
         <div className="s">
-          {loc ? (loc.warning ? loc.warning : `${money(loc.balance ?? 0)} owed · last payment ${loc.lastPayment !== null ? money(loc.lastPayment) : '—'}`) : 'No payoff-linked payment'}
+          {!loc
+            ? 'No payoff-linked payment'
+            : loc.source === 'dated_schedule'
+              ? `${money(loc.balance ?? 0)} left on AMEX schedule · last payment ${loc.lastPayment !== null ? money(loc.lastPayment) : '—'}`
+              : loc.warning
+                ? loc.warning
+                : `${money(loc.balance ?? 0)} owed · last payment ${loc.lastPayment !== null ? money(loc.lastPayment) : '—'}`}
         </div>
+        {loc?.source === 'dated_schedule' && loc.principalVsQbo != null && Math.abs(loc.principalVsQbo) >= 0.5 && (
+          <div className="s" style={{ color: '#A27B5C', fontWeight: 600 }}>
+            ⚠ AMEX principal {money(loc.lenderPrincipal ?? 0)} vs QBO liability {money(loc.qboBalance ?? 0)}: {money(Math.abs(loc.principalVsQbo))}{' '}
+            {loc.principalVsQbo > 0 ? 'more' : 'less'} owed than the books show
+          </div>
+        )}
       </div>
       <div className="cf-kpi">
         <div className="cf-label">Tax reserve</div>

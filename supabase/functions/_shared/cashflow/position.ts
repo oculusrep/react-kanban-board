@@ -96,13 +96,28 @@ export function getCashPosition(data: CashData, today: string) {
       available: r2(p.locAvailable),
       facilities: data.credit.map((c) => ({ name: c.name, available: r2(Number(c.available)), limit: c.credit_limit, apr: c.apr })),
       loan_payoff: loc
-        ? {
-            schedule: loc.name,
-            qbo_balance_owed: loc.balance === null ? null : r2(loc.balance),
-            payoff_date: loc.payoffDate,
-            last_payment: loc.lastPayment === null ? null : r2(loc.lastPayment),
-            warning: loc.warning ?? null,
-          }
+        ? loc.source === 'dated_schedule'
+          ? {
+              schedule: loc.name,
+              source: 'dated_schedule (lender repayment schedule; QBO liability is reconciliation only)',
+              still_to_pay_on_schedule: loc.balance === null ? null : r2(loc.balance),
+              schedule_total: loc.scheduleTotal === undefined ? null : r2(loc.scheduleTotal),
+              lender_principal: loc.lenderPrincipal == null ? null : r2(loc.lenderPrincipal),
+              lender_fees: loc.lenderFees == null ? null : r2(loc.lenderFees),
+              qbo_liability: loc.qboBalance == null ? null : r2(loc.qboBalance),
+              principal_vs_qbo: loc.principalVsQbo == null ? null : r2(loc.principalVsQbo),
+              payoff_date: loc.payoffDate,
+              last_payment: loc.lastPayment === null ? null : r2(loc.lastPayment),
+              warning: loc.warning ?? null,
+            }
+          : {
+              schedule: loc.name,
+              source: 'qbo_balance',
+              qbo_balance_owed: loc.balance === null ? null : r2(loc.balance),
+              payoff_date: loc.payoffDate,
+              last_payment: loc.lastPayment === null ? null : r2(loc.lastPayment),
+              warning: loc.warning ?? null,
+            }
         : null,
     },
     money_owed_out: {
@@ -144,7 +159,7 @@ export function getCashPosition(data: CashData, today: string) {
       'Take-home = the most that can be taken in a month without any later day in the window dropping below the cushion (never followed by borrowing).',
       'Steady owner pay = largest flat monthly amount with no day below the cushion and no LOC draws; replaces payroll for Mike.',
       'Outflows are scheduled payments only (no payroll or taxes beyond the placeholder reserve).',
-      'LOC loan payment runs until the QBO liability is paid; the whole payment is counted against the balance (interest not split out).',
+      'AMEX LOC loan payments follow the lender\'s dated repayment schedule (principal + fee per payment), not the QBO liability balance. line_of_credit.loan_payoff.principal_vs_qbo flags any gap between the lender principal and the QBO liability.',
     ],
   };
 }
