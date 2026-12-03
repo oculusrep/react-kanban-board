@@ -4,6 +4,13 @@
 
 **`git push origin main` deploys to production via the Vercel CLI integration.** The production site is the Vercel project `ovis` (aliased to https://ovis.oculusrep.com).
 
+**"Deploy" means the whole sequence, no further confirmation needed.** When Mike says "deploy" (or "ship it"), do all of these in order:
+1. Typecheck the changed files (`npx tsc --noEmit -p tsconfig.json`) and stop if they introduce errors.
+2. Commit all pending changes on the current working branch.
+3. Push that branch to GitHub (`git push -u origin <branch>`).
+4. Merge the branch into `main` (`git fetch origin main && git checkout -B main origin/main && git merge --no-edit <branch>`), push `main` (this triggers the Vercel production deploy), then check the working branch back out.
+5. Report the `main` commit hash. If edge functions changed, say so — they deploy separately (`supabase functions deploy`).
+
 Notes:
 - The Vercel build runs `vite build` (no `tsc` typecheck), so type errors don't block deploys but will still ship broken code — typecheck locally before pushing.
 - A manual `vercel --prod` is also possible from a clean checkout if you need to redeploy a specific commit without pushing again.

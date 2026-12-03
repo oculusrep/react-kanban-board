@@ -2,6 +2,8 @@
   "permissions": {
     "allow": [
       "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git merge:*)",
       "Bash(supabase functions deploy:*)",
       "Bash(npx supabase functions deploy:*)"
     ]
