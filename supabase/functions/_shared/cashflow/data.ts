@@ -73,6 +73,8 @@ export interface PaymentRow {
   referral_fee_paid: boolean | null;
   agci: number | null;
   payment_date_estimated: string | null;
+  /** 'auto' | 'critical_date' | 'broker_override' (display only; not used by the cash math). */
+  payment_date_source?: string | null;
   payment_received: boolean | null;
   payment_received_date: string | null;
   referral_fee_planned_pay_date: string | null;
@@ -222,7 +224,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
         .from("payment")
         .select(
           `id, deal_id, payment_name, payment_amount, referral_fee_usd, referral_fee_paid, agci,
-                   payment_date_estimated, payment_received, payment_received_date, referral_fee_planned_pay_date,
+                   payment_date_estimated, payment_date_source, payment_received, payment_received_date, referral_fee_planned_pay_date,
                    write_off_reason, written_off_at, qb_invoice_id, qb_invoice_number,
                    deal:deal_id (${DEAL_SELECT})`,
         )

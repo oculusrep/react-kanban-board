@@ -8,6 +8,7 @@
 
 import { useNavigate } from 'react-router-dom';
 import { CashPositionCard } from '../components/cashflow/CashPositionCard';
+import { useIsOwner } from '../components/OwnerRoute';
 import {
   TrendingUp,
   BookOpen,
@@ -36,6 +37,7 @@ interface FinanceToolCard {
 
 export default function FinanceHubPage() {
   const navigate = useNavigate();
+  const { isOwner } = useIsOwner();
 
   const aiTools: FinanceToolCard[] = [
     {
@@ -135,6 +137,21 @@ export default function FinanceHubPage() {
       borderColor: 'border-rose-200',
     },
   ];
+
+  // Owner-only card: hidden from every other user (see OwnerRoute).
+  const ownerReports: FinanceToolCard[] = isOwner
+    ? [
+        {
+          title: 'Owner Cash',
+          description: 'Private: your commission vs. company house split, take-home, held back and LOC by week and month.',
+          icon: <Wallet className="h-8 w-8" />,
+          path: '/admin/owner-cash',
+          color: 'text-slate-700',
+          bgColor: 'bg-slate-50',
+          borderColor: 'border-slate-300',
+        },
+      ]
+    : [];
 
   const reports: FinanceToolCard[] = [
     {
@@ -254,7 +271,7 @@ export default function FinanceHubPage() {
             <h2 className="text-lg font-semibold text-gray-900">Financial Reports</h2>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {reports.map(renderToolCard)}
+            {[...ownerReports, ...reports].map(renderToolCard)}
           </div>
         </div>
       </div>
