@@ -15,6 +15,19 @@ Notes:
 - The Vercel build runs `vite build` (no `tsc` typecheck), so type errors don't block deploys but will still ship broken code — typecheck locally before pushing.
 - A manual `vercel --prod` is also possible from a clean checkout if you need to redeploy a specific commit without pushing again.
 
+## "Is it safe to archive?"
+
+**When Mike asks whether it is safe to archive a session or thread, he is asking: has everything done here been committed, pushed to GitHub, and merged into `main`?** Check, don't assume. Answer yes only when every item passes:
+
+1. `git fetch --prune origin` first, so the comparison is against GitHub, not a stale local copy.
+2. **Nothing uncommitted:** `git status --short` is empty, and `git stash list` is empty.
+3. **Nothing unpushed:** every local branch has zero commits that its `origin/<branch>` lacks (`git rev-list --count origin/<b>..<b>`). A branch with no remote counts as unpushed.
+4. **Everything merged:** every branch this session committed to has zero commits outside `main` (`git rev-list --count origin/main..origin/<b>`). A branch that adds work and then removes it nets to zero changes; say so rather than calling it unmerged.
+5. **No open PR** from this session's branches (`gh api "repos/{owner}/{repo}/pulls?state=open"`).
+6. **Out-of-git state is named:** anything this session changed that git does not hold — edge functions not yet deployed from `main`, migrations applied but not recorded in `schema_migrations`, environment or settings changes, scheduled tasks, child sessions still running, files only in the scratchpad that Mike would want.
+
+Report each check as passed or failed in one line each, then a plain yes or no. If anything fails, say what it is and offer to fix it (commit, push, merge, deploy); do not archive on his behalf.
+
 ## Database Migrations
 
 **`supabase db push` does not work in this repo. Use the psql fallback, and always record the migration explicitly.**
