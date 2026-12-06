@@ -6,6 +6,9 @@ import { CF, Money, money } from './cfTheme';
 const LIGHT = { line1: '#002147', line2: '#4A6B94', grid: '#E5E7EB', axis: '#4A6B94', cushion: '#A27B5C', today: '#8FA9C8', text: '#002147' };
 const DARK = { line1: CF.text, line2: CF.cyan, grid: CF.grid, axis: CF.muted, cushion: CF.amber, today: CF.cyan, text: CF.text };
 
+/** Last month of a projection ("Dec 2028"), for horizon labels. */
+export const horizonLabel = (p: Projection) => p.months[p.months.length - 1]?.label ?? '';
+
 const k = (n: number) => `${n < 0 ? '−' : ''}$${Math.round(Math.abs(n) / 1000)}k`;
 
 /** Ending cash (after paydown, before distribution) — committed vs pipeline. Thin lines, no fills. */
@@ -81,7 +84,7 @@ export function TakeHomeTable({ committed, pipeline, compact = false, dark = fal
             );
           })}
           <tr className="total">
-            <td className="cf-label">12-mo total</td>
+            <td className="cf-label">Total thru {horizonLabel(committed)}</td>
             <td colSpan={2}></td>
             <td className="r"><Money v={committed.totalDistribution} /></td>
             <td colSpan={2}></td>
@@ -126,7 +129,7 @@ export function TakeHomeTable({ committed, pipeline, compact = false, dark = fal
             );
           })}
           <tr className="font-semibold" style={{ backgroundColor: '#F8FAFC' }}>
-            <td className={pad} style={{ color: NAVY }}>12-month total</td>
+            <td className={pad} style={{ color: NAVY }}>Total through {horizonLabel(committed)}</td>
             <td colSpan={2}></td>
             <td className={`${pad} text-right`} style={{ color: NAVY }}>{money(committed.totalDistribution)}</td>
             <td colSpan={2}></td>
@@ -158,7 +161,7 @@ export function LocActivity({ committed, pipeline }: { committed: Projection; pi
                       repaid {d.repaidBy.map((r) => `${money(r.amount)} ${r.month} · ${r.label.split(' — ')[0]}`).join('; ')}
                     </span>
                   )}
-                  {d.outstanding > 0.5 && <span className="cf-neg"> {money(d.outstanding)} not repaid in 12 mo</span>}
+                  {d.outstanding > 0.5 && <span className="cf-neg"> {money(d.outstanding)} not repaid by {horizonLabel(proj)}</span>}
                 </td>
               </tr>
             ))}

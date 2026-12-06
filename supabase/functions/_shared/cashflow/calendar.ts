@@ -20,8 +20,11 @@ export const CASH_CONFIG = {
   /** "Money owed out" urgency by days held since the client payment arrived. */
   OWED_AMBER_DAYS: 15,
   OWED_RED_DAYS: 30,
-  /** 12-month projection horizon (v1.5). */
-  PROJECTION_MONTHS: 12,
+  /**
+   * Projection horizon in months: this month + the next 24, so the projection always runs at least
+   * through December of next year (Mike, 2026-12-06: "through 2028"). Was 12 (v1.5).
+   */
+  PROJECTION_MONTHS: 25,
   /** Tax reserve payment dates (month 1-12, day): estimated-tax style schedule (v1.6). */
   TAX_PAYMENT_DATES: [[1, 15], [4, 15], [6, 15], [9, 15]] as [number, number][],
   /** Fallback when app_settings.tax_reserve_pct is missing. */

@@ -4,7 +4,7 @@
  *
  * Nothing in the existing cash model changes. This file re-uses its pieces:
  *  - buildCashEvents()  → the same scheduled bills, AMEX LOC loan payments, Arty draws, referral /
- *                         split money owed out, and the same horizon (12 months).
+ *                         split money owed out, and the same horizon (CASH_CONFIG.PROJECTION_MONTHS months).
  *  - computeHouseNet()  → the same per-payment math ('cash' mode).
  *  - applyAdvances()    → the same Arty advance recoup.
  *  - buildTaxEvents()   → the tax reserve is taken from the EXISTING scenario events, so it is
@@ -36,7 +36,7 @@
  *   c. company cash still above the cushion — capped so that no later day in the horizon drops below the
  *      cushion on company flows alone — repays Owed to Mike (paid to Mike);
  *   d. what is left under that cap is "Available for owner draw" and is assumed taken
- *      (it leaves company cash, so the 12-month total is not counted twice).
+ *      (it leaves company cash, so the horizon total is not counted twice).
  * Take-home = Mike's split paid this segment + Owed to Mike repaid. Total available = take-home + owner draw.
  */
 import { applyAdvances, addDays, buildTaxEvents, BROKER_IDS, CASH_CONFIG, CashEvent } from './calendar.ts';
@@ -171,7 +171,7 @@ export interface NotCounted {
   pastDue: { count: number; gross: number; house: number; mike: number; committedCount: number; committedGross: number; committedHouse: number };
   /** Deals below the committed threshold, inside the horizon and not past due. Left out of Committed; counted × probability in Weighted. */
   belowThreshold: { count: number; gross: number; weightedGross: number; weightedHouse: number; weightedMike: number };
-  /** Open payments dated after the 12-month horizon. */
+  /** Open payments dated after the projection horizon. */
   beyondHorizon: { count: number; gross: number };
   /** Open payments with no expected date. */
   noDateCount: number;
@@ -688,7 +688,7 @@ export function computeOwnerCash(data: CashData, today: string): OwnerCash {
 
 export const WEEKS_SHOWN = 8;
 
-/** Periods the dashboard shows: 8 weeks or 12 months. */
+/** Periods the dashboard shows: 8 weeks or every month in the horizon. */
 export function shownPeriods(sc: OwnerScenarioResult, cadence: Cadence): OwnerPeriod[] {
   return cadence === 'month' ? sc.month.periods : sc.week.periods.slice(0, WEEKS_SHOWN);
 }
@@ -701,7 +701,7 @@ export function ownerHeadline(oc: OwnerCash, scenario: OwnerScenario) {
   const nextM = months[1];
   const lastM = months[months.length - 1];
   const sum = (f: (p: OwnerPeriod) => number) => months.reduce((t, p) => t + f(p), 0);
-  const trio = (f: (p: OwnerPeriod) => number) => ({ thisMonth: thisM ? f(thisM) : 0, nextMonth: nextM ? f(nextM) : 0, next12Months: sum(f) });
+  const trio = (f: (p: OwnerPeriod) => number) => ({ thisMonth: thisM ? f(thisM) : 0, nextMonth: nextM ? f(nextM) : 0, horizonTotal: sum(f) });
   const draws = sc.month.locDraws;
   const stillOwed = lastM?.locOutstanding ?? 0;
   const lastRepay = draws.reduce<string | null>((m, d) => (d.repaidOn && (!m || d.repaidOn > m) ? d.repaidOn : m), null);
@@ -717,17 +717,17 @@ export function ownerHeadline(oc: OwnerCash, scenario: OwnerScenario) {
     heldBackThisMonth: { amount: thisM?.heldBack ?? 0, items: thisM?.heldItems ?? [] },
     owedToMike: {
       endOfThisMonth: thisM?.owedToMike ?? 0,
-      heldBack12Months: sum((p) => p.heldBack),
-      repaid12Months: sum((p) => p.owedRepaid),
-      stillOwedAfter12Months: lastM?.owedToMike ?? 0,
+      heldBackHorizon: sum((p) => p.heldBack),
+      repaidHorizon: sum((p) => p.owedRepaid),
+      stillOwedAtHorizonEnd: lastM?.owedToMike ?? 0,
     },
-    company: { houseThisMonth: thisM?.houseIn ?? 0, surplusThisMonth: thisM?.surplus ?? 0, house12Months: sum((p) => p.houseIn) },
+    company: { houseThisMonth: thisM?.houseIn ?? 0, surplusThisMonth: thisM?.surplus ?? 0, houseHorizon: sum((p) => p.houseIn) },
     loc: {
       loan: oc.locLoan,
       available: oc.locAvailable,
       newDraws: draws.length,
       peak: sc.month.locPeak,
-      stillOwedAfter12Months: stillOwed,
+      stillOwedAtHorizonEnd: stillOwed,
       repaidBy: draws.length && stillOwed <= 0.5 ? lastRepay : null,
     },
     tieOut: {
@@ -836,7 +836,7 @@ function notCountedJson(oc: OwnerCash) {
       weighted_house_split: r2(n.belowThreshold.weightedHouse),
       weighted_mike_commission: r2(n.belowThreshold.weightedMike),
     },
-    after_12_month_horizon: { count: n.beyondHorizon.count, gross: r2(n.beyondHorizon.gross) },
+    after_horizon: { count: n.beyondHorizon.count, gross: r2(n.beyondHorizon.gross) },
     no_expected_date: n.noDateCount,
   };
 }
@@ -844,7 +844,7 @@ function notCountedJson(oc: OwnerCash) {
 function scenarioJson(oc: OwnerCash, scenario: OwnerScenario) {
   const sc = oc[scenario];
   const h = ownerHeadline(oc, scenario);
-  const t = (x: { thisMonth: number; nextMonth: number; next12Months: number }) => ({ this_month: r2(x.thisMonth), next_month: r2(x.nextMonth), next_12_months: r2(x.next12Months) });
+  const t = (x: { thisMonth: number; nextMonth: number; horizonTotal: number }) => ({ this_month: r2(x.thisMonth), next_month: r2(x.nextMonth), through_horizon: r2(x.horizonTotal) });
   return {
     headline: {
       mike_commission: t(h.mikeCommission),
@@ -857,14 +857,14 @@ function scenarioJson(oc: OwnerCash, scenario: OwnerScenario) {
       },
       owed_to_mike: {
         end_of_this_month: r2(h.owedToMike.endOfThisMonth),
-        held_back_12_months: r2(h.owedToMike.heldBack12Months),
-        repaid_12_months: r2(h.owedToMike.repaid12Months),
-        still_owed_after_12_months: r2(h.owedToMike.stillOwedAfter12Months),
+        held_back_through_horizon: r2(h.owedToMike.heldBackHorizon),
+        repaid_through_horizon: r2(h.owedToMike.repaidHorizon),
+        still_owed_at_horizon_end: r2(h.owedToMike.stillOwedAtHorizonEnd),
       },
       company: {
         house_split_this_month: r2(h.company.houseThisMonth),
         surplus_or_shortfall_this_month: r2(h.company.surplusThisMonth),
-        house_split_next_12_months: r2(h.company.house12Months),
+        house_split_through_horizon: r2(h.company.houseHorizon),
       },
       line_of_credit: {
         loan: h.loc.loan
@@ -883,14 +883,14 @@ function scenarioJson(oc: OwnerCash, scenario: OwnerScenario) {
         new_draws_to_hold_cushion: h.loc.newDraws,
         new_draws_peak: r2(h.loc.peak),
         new_draws_repaid_by: h.loc.repaidBy,
-        new_draws_still_owed_after_12_months: r2(h.loc.stillOwedAfter12Months),
+        new_draws_still_owed_at_horizon_end: r2(h.loc.stillOwedAtHorizonEnd),
       },
       tie_out_to_cash_tab: {
         cash_tab_commission: r2(h.tieOut.cashModelCommission),
         house_split: r2(h.tieOut.house),
         mike_commission: r2(h.tieOut.mike),
         difference: r2(h.tieOut.diff),
-        tax_reserve_12_months: r2(h.tieOut.taxTotal),
+        tax_reserve_through_horizon: r2(h.tieOut.taxTotal),
       },
     },
     weekly: shownPeriods(sc, 'week').map(periodJson),

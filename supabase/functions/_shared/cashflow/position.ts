@@ -6,7 +6,7 @@ import { buildCalendar, CASH_CONFIG, daysBetween } from './calendar.ts';
 import { CashData } from './data.ts';
 import { buildCashEvents, isOpenPayment } from './events.ts';
 import { computeProjections } from './bundle.ts';
-import { Projection } from './projection.ts';
+import { Projection, projectionHorizonEnd } from './projection.ts';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -35,7 +35,7 @@ function scenario(p: Projection) {
       date: d.date,
       amount: r2(d.amount),
       repaid_by: d.repaidBy.map((x) => ({ month: x.month, amount: r2(x.amount), inflow: x.label, inflow_date: x.date })),
-      outstanding_after_12_months: r2(d.outstanding),
+      outstanding_at_horizon_end: r2(d.outstanding),
     })),
   };
 }
@@ -86,7 +86,9 @@ export function getCashPosition(data: CashData, today: string) {
         .sort((a, b) => (a.date < b.date ? -1 : 1))
         .map((e) => ({ date: e.date, kind: e.kind, label: e.label, amount: r2(e.amount), already_in_qbo: !!e.skipped })),
     },
-    projection_12_months: {
+    projection: {
+      horizon_months: CASH_CONFIG.PROJECTION_MONTHS,
+      horizon_end: projectionHorizonEnd(today),
       committed_threshold_pct: CASH_CONFIG.COMMITTED_PROBABILITY_MIN,
       committed: scenario(p.committed),
       with_pipeline_weighted: scenario(p.pipeline),
@@ -145,7 +147,7 @@ export function getCashPosition(data: CashData, today: string) {
       pct: s.taxReservePct,
       placeholder: true,
       payment_dates: CASH_CONFIG.TAX_PAYMENT_DATES.map(([m, d]) => `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`),
-      committed_payments_12_months: p.summary.events
+      committed_payments_in_horizon: p.summary.events
         .filter((e) => e.kind === 'tax')
         .map((e) => ({ date: e.date, amount: r2(-e.amount), basis: e.detail })),
     },

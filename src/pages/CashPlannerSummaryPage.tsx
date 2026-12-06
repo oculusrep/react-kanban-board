@@ -4,7 +4,7 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import { useCashData } from '../components/cashflow/useCashData';
 import { fmt } from '../components/cashflow/cashEvents';
 import { computeProjections } from '../components/cashflow/projectionData';
-import { ProjectionChart, TakeHomeTable } from '../components/cashflow/ProjectionParts';
+import { ProjectionChart, TakeHomeTable, horizonLabel } from '../components/cashflow/ProjectionParts';
 import { Projection } from '../lib/cashProjection';
 import { todayET } from '../lib/cashCalendar';
 
@@ -126,14 +126,14 @@ export default function CashPlannerSummaryPage() {
               <p className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: STEEL }}>{label}</p>
               <p className="text-lg font-bold" style={{ color: NAVY }}>{st.amount > 0 ? `${fmt(st.amount)}/mo` : '$0 now'}</p>
               <p className="text-[10px] text-gray-500">
-                {st.amount > 0 ? 'every month for 12 months' : st.startLabel ? `could start ${st.startLabel} at ${fmt(st.amountFromStart)}/mo` : 'no flat amount fits in 12 months'}
+                {st.amount > 0 ? `every month through ${horizonLabel(p.committed)}` : st.startLabel ? `could start ${st.startLabel} at ${fmt(st.amountFromStart)}/mo` : `no flat amount fits through ${horizonLabel(p.committed)}`}
               </p>
             </div>
           ))}
           <div className="rounded border px-3 py-2" style={{ borderColor: SLATE }}>
             <p className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: STEEL }}>AMEX LOC payoff</p>
             <p className="text-lg font-bold" style={{ color: NAVY }}>
-              {s.payoffs[0]?.payoffDate ? formatDay(s.payoffs[0].payoffDate) : s.payoffs[0]?.warning ? '—' : '> 12 months'}
+              {s.payoffs[0]?.payoffDate ? formatDay(s.payoffs[0].payoffDate) : s.payoffs[0]?.warning ? '—' : `after ${horizonLabel(p.committed)}`}
             </p>
             <p className="text-[10px] text-gray-500">
               {s.payoffs[0]?.warning ?? (s.payoffs[0] ? `${fmt(s.payoffs[0].balance ?? 0)} owed now` : '')}
@@ -147,7 +147,7 @@ export default function CashPlannerSummaryPage() {
         </div>
 
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: STEEL }}>12-month ending cash — committed vs with pipeline</p>
+          <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: STEEL }}>Ending cash through {horizonLabel(p.committed)} — committed vs with pipeline</p>
           <ProjectionChart committed={p.committed} pipeline={p.pipeline} cushion={p.cushion} height={190} />
         </div>
 

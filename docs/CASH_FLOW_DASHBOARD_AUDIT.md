@@ -853,3 +853,37 @@ Payoff is 2027-10-14.
   `line_of_credit.loan_payoff.principal_vs_qbo`, and `get_owner_cash` returns it in the headline
   `line_of_credit.loan`. The books are not changed. Reconcile the gap in QBO.
 - Both `get_cash_position` and `get_owner_cash` read the same `buildCashEvents`, so both use the schedule.
+
+## Projection horizon through 2028 (2026-12-06)
+
+Mike asked for the cash projection to run through 2028. `CASH_CONFIG.PROJECTION_MONTHS` went from 12 to
+**25**: this month plus the next 24. It is a rolling window, so it always reaches at least December of
+next year. From December 2026 it ends at December 2028; from January 2027 it ends at January 2029.
+
+- One constant drives every view: the Cash tab projection, the planner summary, Owner Cash (by month), and
+  both `get_cash_position` and `get_owner_cash`. Owner Cash by week still shows 8 weeks.
+- Labels that said "12 months" now name the last month ("Through Dec 2028", "still owed at end of
+  Dec 2028"). They are read from the projection itself, so they stay right if the constant changes.
+- **The MCP JSON keys were renamed** so none claims a 12-month span it no longer has:
+
+  | Before | After |
+  |---|---|
+  | `projection_12_months` | `projection` (adds `horizon_months`, `horizon_end`) |
+  | `loc_draws[].outstanding_after_12_months` | `outstanding_at_horizon_end` |
+  | `tax_reserve.committed_payments_12_months` | `committed_payments_in_horizon` |
+  | Owner Cash `next_12_months` | `through_horizon` |
+  | `owed_to_mike.held_back_12_months` / `repaid_12_months` | `held_back_through_horizon` / `repaid_through_horizon` |
+  | `owed_to_mike.still_owed_after_12_months` | `still_owed_at_horizon_end` |
+  | `company.house_split_next_12_months` | `house_split_through_horizon` |
+  | `line_of_credit.new_draws_still_owed_after_12_months` | `new_draws_still_owed_at_horizon_end` |
+  | `tie_out_to_cash_tab.tax_reserve_12_months` | `tax_reserve_through_horizon` |
+  | `not_counted.after_12_month_horizon` | `after_horizon` |
+
+- **Behavior changes, not just a longer table:**
+  - Take-home and steady owner pay are capped so no later day in the window drops below the cushion. A
+    longer window adds later days to protect, so a 2028 shortfall can now hold back pay in 2027.
+  - Owner draw is capped the same way in Owner Cash.
+  - Payments dated in 2028 that were "after the horizon" now count. Committed still means ≥90%.
+  - Tax reserve payments run on the same Jan/Apr/Jun/Sep 15 schedule through 2028.
+- Recurring scheduled payments repeat through 2028 unless they have an end date. Check end dates and
+  amounts in the scheduled payments list for anything that will change before then.

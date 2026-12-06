@@ -114,7 +114,7 @@ function dealLabel(p: PaymentRow) {
 
 /**
  * Turn loaded data into dated cash events. `horizonDays` defaults to the 45-day calendar; the
- * 12-month projection passes a longer horizon.
+ * projection passes a longer horizon.
  */
 export function buildCashEvents(
   data: CashData,
