@@ -78,6 +78,9 @@ export interface DealLite {
   gci: number | null;
   flat_fee_override: number | null;
   number_of_payments: number | null;
+  /** "Will it pay?" flag; null = default (in when probability >= 90). */
+  cash_plan_status?: 'in' | 'not_sure' | null;
+  cash_plan_review_note?: string | null;
   client: { client_name: string | null } | null;
   referral_payee: { client_name: string | null } | null;
 }
@@ -192,7 +195,7 @@ async function inChunks<T>(
 }
 
 const DEAL_SELECT =
-  "id, deal_name, stage_id, probability, fee, gci, flat_fee_override, number_of_payments, client:client_id (client_name), referral_payee:referral_payee_client_id (client_name)";
+  "id, deal_name, stage_id, probability, fee, gci, flat_fee_override, number_of_payments, cash_plan_status, cash_plan_review_note, client:client_id (client_name), referral_payee:referral_payee_client_id (client_name)";
 
 /** Any supabase-js client (browser or Deno). Kept structural so this file has no package import. */
 // deno-lint-ignore no-explicit-any
