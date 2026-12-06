@@ -26,6 +26,7 @@
  * admin-only (is_admin() as the OAuth caller; the static token acts for the owner).
  * Owner Cash (owner_cash.ts, docs/OWNER_CASH_DASHBOARD.md): get_owner_cash — read-only, admin AND
  * Mike's own auth user (same gate as the /admin/owner-cash dashboard).
+ * Budget (budget_copy.ts): copy_budget_year — preview by default, writes only with confirm=true; admin-only.
  *
  * Site Story (site_research.ts, docs/SITE_RESEARCH_LLM_EXTRACTION_INVESTIGATION.md) — read-only:
  * find_site_submit, get_site_story, get_site_submit, get_nearby_municipal_projects,
@@ -65,6 +66,7 @@ import {
 import { supabaseStore } from './voice_triage_store.ts';
 import { CASH_TOOLS, toolGetCashPosition } from './cash_position.ts';
 import { OWNER_CASH_TOOLS, toolGetOwnerCash } from './owner_cash.ts';
+import { BUDGET_COPY_TOOLS, toolCopyBudgetYear } from './budget_copy.ts';
 import { SITE_RESEARCH_TOOL_IMPLS, SITE_RESEARCH_TOOLS } from './site_research.ts';
 import { DEAL_DOCS_TOOL_IMPLS, DEAL_DOCS_TOOLS } from './deal_docs.ts';
 
@@ -203,7 +205,7 @@ const LISTING_TOOLS = [
 ] as const;
 
 /** What tools/list answers: the listing tools, the voice-triage desk, cash (admin-only), then Site Story (read-only). */
-const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS, ...OWNER_CASH_TOOLS, ...SITE_RESEARCH_TOOLS, ...DEAL_DOCS_TOOLS];
+const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS, ...OWNER_CASH_TOOLS, ...BUDGET_COPY_TOOLS, ...SITE_RESEARCH_TOOLS, ...DEAL_DOCS_TOOLS];
 
 // ----------------------------------------------------------------------------
 // Auth
@@ -660,6 +662,8 @@ const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unkn
     toolGetCashPosition(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
   get_owner_cash: (args: unknown, caller: Caller) =>
     toolGetOwnerCash(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
+  copy_budget_year: (args: unknown, caller: Caller) =>
+    toolCopyBudgetYear(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
   ...Object.fromEntries(Object.entries(SITE_RESEARCH_TOOL_IMPLS).map(([name, impl]) => [
     name,
     (args: unknown, caller: Caller) => impl(args, {
