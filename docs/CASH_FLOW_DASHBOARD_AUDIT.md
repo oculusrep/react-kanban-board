@@ -814,3 +814,28 @@ Sortable, with stage and broker filters.
   payments.
 - **Generate payments** (No-payments rows) calls the same `generate_payments_for_deal` RPC as the
   Payments tab, so it uses the deal's `number_of_payments` and its commission splits.
+
+
+## Daily QBO pull + balance freshness (2026-12-06)
+
+**Why balances were stale.** There was never a scheduled QBO pull. `qb_balance_snapshot` was written only
+by `quickbooks-cash-refresh` (Refresh now) and `quickbooks-sync-accounts`, both started by hand. The last
+press was 2026-11-11 14:29 UTC, so for 25 days every cash figure started from that balance. The QBO
+connection was healthy throughout: invoice sync refreshed the token on 2026-12-04, the refresh token is good
+to 2027-03-14, and `qb_sync_log` has no failures. A manual pull ran on 2026-12-06 13:34 UTC (logged as
+`cash_refresh_cli`). Operating balance after the pull: $5,834.87 (after future-dated items).
+
+**Fix.**
+- `quickbooks-cash-refresh` also accepts `X-Cron-Secret` / service-role (`_shared/caller-auth.ts`), and it
+  now writes a `failed` row to `qb_sync_log` on error (it used to log successes only).
+- Migration `20261206083344_quickbooks_cash_refresh_daily_cron.sql` schedules `quickbooks-cash-refresh-daily`
+  at 10:30 UTC. **Apply it only after the function is deployed**; the old function rejects the cron call.
+- `_shared/cashflow/freshness.ts`: `balanceFreshness()` returns as-of, age in days, and a stale flag when the
+  balance is more than 3 days old. Returned by `get_cash_position` (`balance_freshness`) and by the new
+  `get_owner_cash` MCP tool (`balanceFreshness`). Shown as "Balance as of …" with a red banner when stale on
+  the Cash tab and on Owner Cash (`src/components/cashflow/BalanceAsOf.tsx`).
+- `get_owner_cash` (ovis-mcp): read-only `computeOwnerCash`, gated to admin **and** Mike's auth user id,
+  the same gate as `/admin/owner-cash`.
+
+The `cron_http_post_verified` alarm rarely fires for a once-a-day job, because pg_net prunes the response
+before the next tick. The staleness banner is the real guard.

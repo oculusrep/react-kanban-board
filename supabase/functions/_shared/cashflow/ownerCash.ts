@@ -29,6 +29,7 @@ import { CashData, PaymentRow } from './data.ts';
 import { buildCashEvents, isOpenPayment } from './events.ts';
 import { computeHouseNet } from './houseNet.ts';
 import { projectionHorizonDays, scenarioEvents, monthLabel } from './projection.ts';
+import { balanceFreshness, type BalanceFreshness } from './freshness.ts';
 
 export type OwnerScenario = 'committed' | 'pipeline';
 export type Cadence = 'week' | 'month';
@@ -128,6 +129,8 @@ export interface OwnerScenarioResult {
 
 export interface OwnerCash {
   today: string;
+  /** Age of the QBO balance snapshot the start balance comes from. */
+  balanceFreshness: BalanceFreshness;
   end: string;
   cushion: number;
   startBalance: number;
@@ -429,6 +432,7 @@ export function computeOwnerCash(data: CashData, today: string): OwnerCash {
   const loan = summary.payoffs[0] ?? null;
   return {
     today,
+    balanceFreshness: balanceFreshness(data.balancesFetchedAt, today),
     end,
     cushion: data.cushion,
     startBalance: summary.startBalance,

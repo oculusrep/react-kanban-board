@@ -7,6 +7,7 @@ import { CashData } from './data.ts';
 import { buildCashEvents, isOpenPayment } from './events.ts';
 import { computeProjections } from './bundle.ts';
 import { Projection } from './projection.ts';
+import { balanceFreshness } from './freshness.ts';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -65,6 +66,7 @@ export function getCashPosition(data: CashData, today: string) {
   return {
     today_et: today,
     qbo_balances_as_of: data.balancesFetchedAt,
+    balance_freshness: balanceFreshness(data.balancesFetchedAt, today),
     cushion: r2(cushion),
     balances: {
       operating_today: r2(s.balanceToday),

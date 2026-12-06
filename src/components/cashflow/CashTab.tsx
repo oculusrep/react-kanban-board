@@ -12,6 +12,8 @@ import { OwedOutPanel, owedUrgency } from './OwedOutPanel';
 import { ProjectionPanel } from './ProjectionPanel';
 import { CreditFacilityEditor } from './CreditFacilityEditor';
 import { CF, Money, money, OutsideCf, useCfFonts } from './cfTheme';
+import { BalanceAsOfLabel, StaleBalanceBanner } from './BalanceAsOf';
+import { balanceFreshness } from '../../../supabase/functions/_shared/cashflow/freshness.ts';
 
 const KIND_LABEL: Record<CashEventKind, string> = {
   scheduled: 'Scheduled',
@@ -33,12 +35,6 @@ function formatDay(d: string) {
 function shortDay(d: string) {
   const [y, m, day] = d.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-}
-
-function formatET(ts: string) {
-  return new Date(ts).toLocaleString('en-US', {
-    timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-  }) + ' ET';
 }
 
 /**
@@ -93,6 +89,7 @@ export default function CashTab() {
   if (!data || !summary || !calendar) return null;
 
   const hasBal = !!data.balancesFetchedAt;
+  const freshness = balanceFreshness(data.balancesFetchedAt, todayET());
   const cushion = data.cushion;
   const owedTotal = summary.owed.reduce((t, o) => t + o.amount, 0);
   const owedRed = summary.owed.filter((o) => owedUrgency(o.daysHeld) === 'red').length;
@@ -143,10 +140,11 @@ export default function CashTab() {
 
   return (
     <div className="cf space-y-1.5">
+      <StaleBalanceBanner f={freshness} />
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="cf-note">
-          {hasBal ? <>QBO as of <span className="cf-num cf-strong">{formatET(data.balancesFetchedAt!)}</span></> : 'No QBO balances yet — reconnect QuickBooks, then Refresh.'}
+          {hasBal ? <span className="cf-num cf-strong"><BalanceAsOfLabel f={freshness} /></span> : 'No QBO balances yet — reconnect QuickBooks, then Refresh.'}
           {summary.bankAccounts.length > 0 && <> · Calendar account: {summary.bankAccounts.map((b) => b.name).join(', ')}</>}
           {summary.otherAccounts.map((b) => (
             <span key={b.name} className="cf-faint"> · {b.name} <span className="cf-num">{money(b.balance)}</span> (info)</span>

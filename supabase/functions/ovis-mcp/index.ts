@@ -23,7 +23,8 @@
  * acts for OVIS_MCP_OWNER_EMAIL (default mike@oculusrep.com).
  *
  * Cash (cash_position.ts, docs/CASH_FLOW_DASHBOARD_AUDIT.md v1.6): get_cash_position — read-only,
- * admin-only (is_admin() as the OAuth caller; the static token acts for the owner).
+ * admin-only (is_admin() as the OAuth caller; the static token acts for the owner); get_owner_cash —
+ * read-only, owner-only (admin AND Mike's auth user id, same gate as /admin/owner-cash).
  *
  * Site Story (site_research.ts, docs/SITE_RESEARCH_LLM_EXTRACTION_INVESTIGATION.md) — read-only:
  * find_site_submit, get_site_story, get_site_submit, get_nearby_municipal_projects,
@@ -61,7 +62,7 @@ import {
   type Ctx, type InvokeFn,
 } from './voice_triage.ts';
 import { supabaseStore } from './voice_triage_store.ts';
-import { CASH_TOOLS, toolGetCashPosition } from './cash_position.ts';
+import { CASH_TOOLS, toolGetCashPosition, toolGetOwnerCash } from './cash_position.ts';
 import { SITE_RESEARCH_TOOL_IMPLS, SITE_RESEARCH_TOOLS } from './site_research.ts';
 import { DEAL_DOCS_TOOL_IMPLS, DEAL_DOCS_TOOLS } from './deal_docs.ts';
 
@@ -655,6 +656,8 @@ const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unkn
   listing_activity: toolListingActivity,
   get_cash_position: (args: unknown, caller: Caller) =>
     toolGetCashPosition(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
+  get_owner_cash: (args: unknown, caller: Caller) =>
+    toolGetOwnerCash(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
   ...Object.fromEntries(Object.entries(SITE_RESEARCH_TOOL_IMPLS).map(([name, impl]) => [
     name,
     (args: unknown, caller: Caller) => impl(args, {

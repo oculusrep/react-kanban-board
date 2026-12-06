@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowLeft } from 'lucide-react';
 import { useCashData } from '../components/cashflow/useCashData';
+import { BalanceAsOfLabel, StaleBalanceBanner } from '../components/cashflow/BalanceAsOf';
 import { todayET } from '../../supabase/functions/_shared/cashflow/calendar.ts';
 import {
   computeOwnerCash,
@@ -188,7 +189,7 @@ export default function OwnerCashPage() {
             </Link>
             <h1 className="text-2xl font-bold" style={{ color: NAVY }}>Owner Cash</h1>
             <p className="text-xs text-gray-500">
-              Private. As of {day(today)} ET · cushion {usd(oc.cushion)} · built on the Cash tab model (get_cash_position)
+              Private. As of {day(today)} ET · <BalanceAsOfLabel f={oc.balanceFreshness} /> · cushion {usd(oc.cushion)} · built on the Cash tab model (get_cash_position)
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -213,6 +214,7 @@ export default function OwnerCashPage() {
             />
           </div>
         </div>
+        <StaleBalanceBanner f={oc.balanceFreshness} />
         {scenario === 'pipeline' && (
           <p className="text-xs text-gray-500">
             Weighted pipeline = deals ≥90% at full amount, other deals × probability (same rule as the Cash tab, so it ties out).
