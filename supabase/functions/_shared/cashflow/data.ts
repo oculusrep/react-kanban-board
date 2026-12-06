@@ -3,6 +3,9 @@
  * No package imports: callers pass their own supabase client.
  */
 
+import { BudgetData, loadBudgetData } from './budget.ts';
+import { todayET } from './calendar.ts';
+
 /** Stage IDs used by the cash tab (same values as CashflowDashboard). */
 export const STAGE = {
   lost: "0e318cd6-a738-400a-98af-741479585057",
@@ -134,7 +137,7 @@ export interface CreditFacility {
   updated_at: string | null;
 }
 
-export interface CashData {
+export interface CashData extends BudgetData {
   balances: BalanceRow[];
   balancesFetchedAt: string | null;
   /** Bank-register lines from the same QBO refresh as `balances` (empty if none yet). */
@@ -381,7 +384,10 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       .map((m): [string, string] => [m.broker_id, m.qb_credit_account_id!]),
   );
 
+  const budgetData = await loadBudgetData(supabase, todayET());
+
   return {
+    ...budgetData,
     credit: (credit || []) as CreditFacility[],
     cushion,
     taxReservePct,

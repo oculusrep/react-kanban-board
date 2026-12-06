@@ -5,6 +5,7 @@
 import { buildCalendar, CASH_CONFIG, daysBetween } from './calendar.ts';
 import { CashData } from './data.ts';
 import { buildCashEvents, isOpenPayment } from './events.ts';
+import { budgetVsActual } from './budget.ts';
 import { computeProjections } from './bundle.ts';
 import { Projection } from './projection.ts';
 
@@ -149,6 +150,13 @@ export function getCashPosition(data: CashData, today: string) {
         .filter((e) => e.kind === 'tax')
         .map((e) => ({ date: e.date, amount: r2(-e.amount), basis: e.detail })),
     },
+    budget: {
+      source: 'account_budget (Budget Manager, /admin/budget/manage): business only; household is not in OVIS and never in company cash',
+      scheduled_bills_replaced_by_budget: s.budget.coveredBills,
+      budget_lines_left_out: s.budget.excludedLines,
+      mike_w2_payroll_entered: s.budget.payrollEntered,
+      budget_vs_actual_last_6_months: budgetVsActual(data, today),
+    },
     not_counted: {
       past_due_on_committed_deals: { count: s.notCounted.pastDueCommitted.count, net: r2(s.notCounted.pastDueCommitted.total) },
       below_threshold_in_45_days: { count: s.notCounted.belowThreshold.count, net: r2(s.notCounted.belowThreshold.total) },
@@ -157,8 +165,8 @@ export function getCashPosition(data: CashData, today: string) {
     notes: [
       'Operating account (QBO 256) only; book balance includes future-dated QBO entries, and scheduled payments already entered in QBO are skipped.',
       'Take-home = the most that can be taken in a month without any later day in the window dropping below the cushion (never followed by borrowing).',
-      'Steady owner pay = largest flat monthly amount with no day below the cushion and no LOC draws; replaces payroll for Mike.',
-      'Outflows are scheduled payments only (no payroll or taxes beyond the placeholder reserve).',
+      'Steady owner pay = largest flat monthly amount with no day below the cushion and no LOC draws; on top of Mike\'s W-2 payroll when it is entered.',
+      'Outflows: business budget lines by category on the 1st of each month (this month: budget − QBO actual so far, dated today), scheduled bills the budget does not cover (Arty draws, AMEX LOC loan schedule), the AMEX card\'s current balance on its next due day, Mike\'s W-2 payroll + employer taxes + 401k match when entered in app_settings.mike_w2_payroll, and the placeholder tax reserve.',
       'AMEX LOC loan payments follow the lender\'s dated repayment schedule (principal + fee per payment), not the QBO liability balance. line_of_credit.loan_payoff.principal_vs_qbo flags any gap between the lender principal and the QBO liability.',
     ],
   };
