@@ -21,7 +21,9 @@ month on, with earlier months at what they supported, without any later day dipp
 - Known: like any logged-in non-internal account (portal users too), a family_viewer JWT can read ~50 tables
   whose RLS is `USING (true)` for `authenticated` — mostly lookups, but also `dropbox_mapping` (folder paths
   with deal names), `user` (names/emails), `contact_deal_role`. Not deal, payment or cash tables.
-- Monthly email on the 1st to `app_settings.cash_reports.family_to`.
+- Monthly email on the 1st to `app_settings.cash_reports.family_to` — **off** until `cash_reports.family_enabled = true`.
+- **On hold (Mike, 2026-12-07):** no account, invite or email for Melissa until a dedicated Melissa dashboard is
+  designed and set up, so nothing she sees is confusing. `/family` is the starting point for that dashboard.
 
 ## B — Monday cash check
 - 7:00 AM ET Mondays: refresh QBO balances, compute, email `cash_reports.weekly_to` from Mike's Gmail, and add

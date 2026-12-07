@@ -55,12 +55,12 @@ async function authorize(req: Request, db: SupabaseClient): Promise<Caller | Res
   return { kind: 'user', role: u.ovis_role, userId: u.id };
 }
 
-interface ReportSettings { sender: string; weekly_to: string[]; family_to: string[] }
+interface ReportSettings { sender: string; weekly_to: string[]; family_to: string[]; family_enabled: boolean }
 
 async function settings(db: SupabaseClient): Promise<ReportSettings> {
   const { data } = await db.from('app_settings').select('value').eq('key', 'cash_reports').maybeSingle();
   const v = (data?.value ?? {}) as Partial<ReportSettings>;
-  return { sender: v.sender ?? 'mike@oculusrep.com', weekly_to: v.weekly_to ?? [], family_to: v.family_to ?? [] };
+  return { sender: v.sender ?? 'mike@oculusrep.com', weekly_to: v.weekly_to ?? [], family_to: v.family_to ?? [], family_enabled: v.family_enabled === true };
 }
 
 /** Gmail access for the sender's connection, refreshing the token when needed. */
@@ -225,6 +225,8 @@ async function tick(db: SupabaseClient, force?: string) {
   const now = etNow();
   const today = todayET();
   const ran: Record<string, unknown> = { et: now };
+  // The monthly family email stays off until the family dashboard and account are set up (Mike, 2026-12-07).
+  const familyOn = (await settings(db)).family_enabled;
   const due = (kind: string) => force === kind || (now.hour === 7 && (kind === 'weekly_check' ? now.weekday === 'Mon' : now.day === 1));
   const jobs: [string, string, () => Promise<unknown>][] = [
     ['weekly_check', today, () => weeklyCheck(db, 'send', true)],
@@ -233,6 +235,7 @@ async function tick(db: SupabaseClient, force?: string) {
   ];
   for (const [kind, period, run] of jobs) {
     if (!due(kind)) continue;
+    if (kind === 'family_email' && !familyOn && force !== kind) { ran[kind] = 'off (cash_reports.family_enabled is not true)'; continue; }
     if (!(await claim(db, kind, period))) { ran[kind] = 'already ran this period'; continue; }
     try {
       const r = await run();
