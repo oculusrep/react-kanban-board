@@ -24,7 +24,7 @@
  *
  * Cash (cash_position.ts, docs/CASH_FLOW_DASHBOARD_AUDIT.md v1.6): get_cash_position — read-only,
  * admin-only (is_admin() as the OAuth caller; the static token acts for the owner).
- * Owner Cash (owner_cash.ts, docs/OWNER_CASH_DASHBOARD.md): get_owner_cash — read-only, admin AND
+ * Owner Cash (owner_cash.ts, docs/OWNER_CASH_DASHBOARD.md): get_owner_cash and get_weekly_cash_check — read-only, admin AND
  * Mike's own auth user (same gate as the /admin/owner-cash dashboard).
  * Cash plan (cash_plan.ts): set_cash_plan_status — preview by default, writes only with confirm=true; admin-only.
  * Budget (budget_copy.ts): copy_budget_year — preview by default, writes only with confirm=true; admin-only.
@@ -66,7 +66,7 @@ import {
 } from './voice_triage.ts';
 import { supabaseStore } from './voice_triage_store.ts';
 import { CASH_TOOLS, toolGetCashPosition } from './cash_position.ts';
-import { OWNER_CASH_TOOLS, toolGetOwnerCash } from './owner_cash.ts';
+import { OWNER_CASH_TOOLS, toolGetOwnerCash, toolGetWeeklyCashCheck } from './owner_cash.ts';
 import { BUDGET_COPY_TOOLS, toolCopyBudgetYear } from './budget_copy.ts';
 import { CASH_PLAN_TOOLS, toolSetCashPlanStatus } from './cash_plan.ts';
 import { SITE_RESEARCH_TOOL_IMPLS, SITE_RESEARCH_TOOLS } from './site_research.ts';
@@ -664,6 +664,8 @@ const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unkn
     toolGetCashPosition(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
   get_owner_cash: (args: unknown, caller: Caller) =>
     toolGetOwnerCash(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
+  get_weekly_cash_check: (args: unknown, caller: Caller) =>
+    toolGetWeeklyCashCheck(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
   set_cash_plan_status: (args: unknown, caller: Caller) =>
     toolSetCashPlanStatus(args, caller, getService(), SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, (m) => new ToolError(m)),
   copy_budget_year: (args: unknown, caller: Caller) =>

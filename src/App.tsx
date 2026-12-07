@@ -91,6 +91,7 @@ import CFODashboardPage from "./pages/CFODashboardPage";
 import BookkeeperPage from "./pages/BookkeeperPage";
 import FinanceHubPage from "./pages/FinanceHubPage";
 import OwnerCashPage from "./pages/OwnerCashPage";
+import FamilyCashPage from "./pages/FamilyCashPage";
 import CashPlanPage from "./pages/CashPlanPage";
 import OwnerRoute from "./components/OwnerRoute";
 import PortalUserManagementPage from "./pages/PortalUserManagementPage";
@@ -174,6 +175,9 @@ function App() {
         </Route>
 
         {/* All other routes are protected */}
+        {/* Family View: read-only, no navbar; the only page a family_viewer can open. */}
+        <Route path="/family" element={<ProtectedRoute><FamilyCashPage /></ProtectedRoute>} />
+
         <Route path="/" element={<ProtectedLayout />}>
           <Route index element={<RoleBasedRedirect />} />
           {/* Coach-only route */}

@@ -1,5 +1,5 @@
 import { ReactNode } from 'react';
-import { Outlet, Navigate } from 'react-router-dom';
+import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import LoginForm from './LoginForm';
 
@@ -9,6 +9,7 @@ interface ProtectedRouteProps {
 
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { user, loading, isPortalUser, userRole } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -26,6 +27,11 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   // (They are authenticated but don't have an internal role)
   if (isPortalUser && !userRole) {
     return <Navigate to="/portal" replace />;
+  }
+
+  // Family viewers see exactly one page: the read-only Family View.
+  if (userRole === 'family_viewer' && location.pathname !== '/family') {
+    return <Navigate to="/family" replace />;
   }
 
   return (

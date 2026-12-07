@@ -19,9 +19,14 @@ import { isOpenPayment } from './events.ts';
 export type CashPlanStatus = 'in' | 'not_sure';
 export type PlanScenario = 'base' | 'upside' | 'downside';
 
+/** The "In" deal payment named as the source that repays a loan (borrowing rule, Part D). */
+interface LoanRepaySource { repaidByPaymentId?: string | null }
 export type LoanInput =
-  | { type: 'bank'; amount: number; fundedDate: string; ratePct: number; months: number }
-  | { type: 'family'; amount: number; fundedDate: string; repayDate: string };
+  | ({ type: 'bank'; amount: number; fundedDate: string; ratePct: number; months: number } & LoanRepaySource)
+  | ({ type: 'family'; amount: number; fundedDate: string; repayDate: string; /** Already paid back. */ repaidToDate?: number } & LoanRepaySource);
+
+/** A one-off extra owner draw on top of regular owner pay (payroll tax applies). */
+export interface ExtraDraw { date: string; amount: number; note?: string }
 
 export interface CashPlanInputs {
   /** Owner pay per month before payroll tax (paid on the last day of each month). */
@@ -31,6 +36,8 @@ export interface CashPlanInputs {
   cardPaydown: { amount: number; firstMonth: string; lastMonth: string; day: number } | null;
   downsideDealIds: string[];
   loan: LoanInput | null;
+  /** Modeled one-off extra owner draws (pay rule, Part D). */
+  extraDraws?: ExtraDraw[];
   cushion: number;
   /** Last day of the plan (inclusive). */
   end: string;
@@ -114,7 +121,8 @@ export function loanEvents(loan: LoanInput | null, end: string): CashEvent[] {
   if (!loan || !(loan.amount > 0)) return [];
   const out: CashEvent[] = [{ date: loan.fundedDate, kind: 'scheduled', label: 'Loan funded', amount: loan.amount }];
   if (loan.type === 'family') {
-    if (loan.repayDate <= end) out.push({ date: loan.repayDate, kind: 'scheduled', label: 'Family loan repaid (balloon)', amount: -loan.amount });
+    const left = r2(loan.amount - (Number(loan.repaidToDate) || 0));
+    if (loan.repayDate <= end && left > 0) out.push({ date: loan.repayDate, kind: 'scheduled', label: 'Family loan repaid (balloon)', amount: -left });
     return out;
   }
   const r = loan.ratePct / 100 / 12;
@@ -146,14 +154,32 @@ function fixedEvents(data: CashData, today: string, inputs: CashPlanInputs): { e
   return { events, startBalance: s.startBalance, artyAdvance: s.arty.advanceNow ?? 0 };
 }
 
-function ownerPayEvents(today: string, inputs: CashPlanInputs, monthly = inputs.ownerPayMonthly): CashEvent[] {
-  if (!(monthly > 0)) return [];
-  return monthlyOccurrences(31, today, inputs.end).map((date) => ({
-    date,
+/** Owner pay per month: a flat amount, or a function of the month (YYYY-MM). */
+export type OwnerPay = number | ((month: string) => number);
+
+function ownerPayEvents(today: string, inputs: CashPlanInputs, pay: OwnerPay = inputs.ownerPayMonthly): CashEvent[] {
+  const out: CashEvent[] = [];
+  for (const date of monthlyOccurrences(31, today, inputs.end)) {
+    const monthly = typeof pay === 'function' ? pay(date.slice(0, 7)) : pay;
+    if (!(monthly > 0)) continue;
+    out.push({
+      date,
+      kind: 'payroll' as const,
+      label: 'Owner pay + payroll tax',
+      amount: -r2(monthly * (1 + inputs.payrollTaxPct)),
+      detail: `${r2(monthly)} + ${(inputs.payrollTaxPct * 100).toFixed(2)}% payroll tax`,
+      expense: true,
+    });
+  }
+  return out;
+}
+
+export function extraDrawEvents(draws: ExtraDraw[] | undefined, taxPct: number): CashEvent[] {
+  return (draws ?? []).filter((d) => d.amount > 0).map((d) => ({
+    date: d.date,
     kind: 'payroll' as const,
-    label: 'Owner pay + payroll tax',
-    amount: -r2(monthly * (1 + inputs.payrollTaxPct)),
-    detail: `${r2(monthly)} + ${(inputs.payrollTaxPct * 100).toFixed(2)}% payroll tax`,
+    label: `Extra owner draw${d.note ? ` — ${d.note}` : ''}`,
+    amount: -r2(d.amount * (1 + taxPct)),
     expense: true,
   }));
 }
@@ -167,6 +193,8 @@ function dealEvents(deals: PlanDealPayment[], scenario: PlanScenario, downside: 
 export interface PlanRun {
   months: { month: string; endCash: number; low: number; lowDate: string; inflow: number; outflow: number }[];
   low: { date: string; month: string; balance: number };
+  /** End-of-day balance for every day today → end. */
+  days: { date: string; balance: number }[];
 }
 
 function simulate(startBalance: number, today: string, end: string, events: CashEvent[]): PlanRun {
@@ -182,9 +210,11 @@ function simulate(startBalance: number, today: string, end: string, events: Cash
   }
   let bal = startBalance;
   const months: PlanRun['months'] = [];
+  const days: PlanRun['days'] = [];
   let low = { date: today, month: today.slice(0, 7), balance: Infinity };
   for (let d = today; d <= end; d = addDays(d, 1)) {
     bal += byDate.get(d) || 0;
+    days.push({ date: d, balance: r2(bal) });
     const m = d.slice(0, 7);
     let row = months[months.length - 1];
     if (!row || row.month !== m) {
@@ -195,7 +225,7 @@ function simulate(startBalance: number, today: string, end: string, events: Cash
     if (bal < row.low) { row.low = r2(bal); row.lowDate = d; }
     if (bal < low.balance) low = { date: d, month: m, balance: r2(bal) };
   }
-  return { months, low };
+  return { months, low, days };
 }
 
 export interface CashPlanResult {
@@ -238,7 +268,22 @@ function searchMax(lo: number, hi: number, ok: (x: number) => boolean, step = 50
   return Math.floor(lo / step) * step;
 }
 
-export function computeCashPlan(data: CashData, today: string, partial: Partial<CashPlanInputs> = {}, answerFor: PlanScenario = 'base'): CashPlanResult {
+export interface RunOpts {
+  ownerPay?: OwnerPay;
+  loan?: LoanInput | null;
+  extraDraws?: ExtraDraw[];
+}
+
+/** The plan's inputs, fixed outflows and deal payments, with a runner for any scenario / owner pay / loan. */
+export interface PlanModel {
+  today: string;
+  inputs: CashPlanInputs;
+  startBalance: number;
+  deals: PlanDealPayment[];
+  run: (sc: PlanScenario, opts?: RunOpts) => PlanRun;
+}
+
+export function buildPlanModel(data: CashData, today: string, partial: Partial<CashPlanInputs> = {}): PlanModel {
   const inputs: CashPlanInputs = {
     ownerPayMonthly: CASH_PLAN_DEFAULTS.ownerPayMonthly,
     payrollTaxPct: CASH_PLAN_DEFAULTS.payrollTaxPct,
@@ -253,11 +298,28 @@ export function computeCashPlan(data: CashData, today: string, partial: Partial<
   const fixed = fixedEvents(data, today, inputs);
   const deals = planDealPayments(data, today, inputs.end);
   const downside = new Set(inputs.downsideDealIds);
+  const eventsFor = (sc: PlanScenario, o: RunOpts = {}, end = inputs.end) =>
+    applyAdvances([
+      ...fixed.events,
+      ...dealEvents(deals, sc, downside),
+      ...ownerPayEvents(today, inputs, o.ownerPay ?? inputs.ownerPayMonthly),
+      ...loanEvents(o.loan === undefined ? inputs.loan : o.loan, end),
+      ...extraDrawEvents(o.extraDraws ?? inputs.extraDraws, inputs.payrollTaxPct),
+    ], fixed.artyAdvance).events;
+  return {
+    today,
+    inputs,
+    startBalance: r2(fixed.startBalance),
+    deals,
+    run: (sc, o = {}) => simulate(fixed.startBalance, today, inputs.end, eventsFor(sc, o)),
+  };
+}
 
-  const eventsFor = (sc: PlanScenario, ownerPay: number, loan: LoanInput | null) =>
-    applyAdvances([...fixed.events, ...dealEvents(deals, sc, downside), ...ownerPayEvents(today, inputs, ownerPay), ...loanEvents(loan, inputs.end)], fixed.artyAdvance).events;
-  const run = (sc: PlanScenario, ownerPay = inputs.ownerPayMonthly, loan = inputs.loan) =>
-    simulate(fixed.startBalance, today, inputs.end, eventsFor(sc, ownerPay, loan));
+export function computeCashPlan(data: CashData, today: string, partial: Partial<CashPlanInputs> = {}, answerFor: PlanScenario = 'base'): CashPlanResult {
+  const model = buildPlanModel(data, today, partial);
+  const { inputs, deals } = model;
+  const run = (sc: PlanScenario, ownerPay: number = inputs.ownerPayMonthly, loan: LoanInput | null = inputs.loan) =>
+    model.run(sc, { ownerPay, loan });
 
   const scenarios = { base: run('base'), upside: run('upside'), downside: run('downside') };
 
@@ -265,7 +327,7 @@ export function computeCashPlan(data: CashData, today: string, partial: Partial<
   const template: LoanInput = inputs.loan ?? { type: 'family', amount: 0, fundedDate: today, repayDate: '9999-12-31' };
   const okLoan = (amt: number) => run(answerFor, inputs.ownerPayMonthly, { ...template, amount: amt }).low.balance >= inputs.cushion;
   const fundedLate = template.fundedDate > today &&
-    simulate(fixed.startBalance, today, addDays(template.fundedDate, -1), eventsFor(answerFor, inputs.ownerPayMonthly, null)).low.balance < inputs.cushion;
+    run(answerFor, inputs.ownerPayMonthly, null).days.filter((d) => d.date < template.fundedDate).some((d) => d.balance < inputs.cushion);
   const loanNeeded = fundedLate ? null : search(0, 5_000_000, okLoan);
   const okPay = (pay: number) => run(answerFor, pay, inputs.loan).low.balance >= inputs.cushion;
   const ownerPaySupported = searchMax(0, 200_000, okPay);
@@ -273,7 +335,7 @@ export function computeCashPlan(data: CashData, today: string, partial: Partial<
   return {
     today,
     inputs,
-    startBalance: r2(fixed.startBalance),
+    startBalance: model.startBalance,
     scenarios,
     deals,
     answers: {
@@ -291,7 +353,7 @@ export function computeCashPlan(data: CashData, today: string, partial: Partial<
       'No probability weighting: a deal counts at 100% or not at all, by its cash-plan status.',
       'Payments dated before today are not counted (past due).',
       'No tax reserve in this plan.',
-      `Start: Operating book balance ${r2(fixed.startBalance)} (QBO).`,
+      `Start: Operating book balance ${model.startBalance} (QBO).`,
     ],
   };
 }

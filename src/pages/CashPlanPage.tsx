@@ -15,6 +15,8 @@ import {
 } from '../../supabase/functions/_shared/cashflow/cashPlan.ts';
 import { BUDGET_CONFIG } from '../../supabase/functions/_shared/cashflow/budget.ts';
 import { StatusSwitch } from '../components/cashplan/CashPlanStatusControl';
+import { CashWarningsBox, ExtraDrawsEditor } from '../components/cashplan/CashWarnings';
+import { computeOutlook } from '../../supabase/functions/_shared/cashflow/outlook.ts';
 
 const C = { navy: '#002147', steel: '#4A6B94', slate: '#8FA9C8', warn: '#A27B5C', bg: '#F8FAFC' };
 const money = (n: number) =>
@@ -53,7 +55,7 @@ export default function CashPlanPage() {
   const [dateEdits, setDateEdits] = useState(new Map<string, string>());
   const [inputs, setInputs] = useState<CashPlanInputs | null>(null);
   const [loanKind, setLoanKind] = useState<LoanKind>('none');
-  const [loan, setLoan] = useState({ amount: 0, fundedDate: today, ratePct: 10, months: 24, repayDate: '2028-12-31' });
+  const [loan, setLoan] = useState({ amount: 0, fundedDate: today, ratePct: 10, months: 24, repayDate: '2028-12-31', repaidToDate: 0, repaidByPaymentId: '' as string | null });
   const [msg, setMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -82,8 +84,9 @@ export default function CashPlanPage() {
   }, [data, inputs]);
 
   const loanInput: LoanInput | null = useMemo(() => {
-    if (loanKind === 'bank') return { type: 'bank', amount: loan.amount, fundedDate: loan.fundedDate, ratePct: loan.ratePct, months: loan.months };
-    if (loanKind === 'family') return { type: 'family', amount: loan.amount, fundedDate: loan.fundedDate, repayDate: loan.repayDate };
+    const repaidByPaymentId = loan.repaidByPaymentId || null;
+    if (loanKind === 'bank') return { type: 'bank', amount: loan.amount, fundedDate: loan.fundedDate, ratePct: loan.ratePct, months: loan.months, repaidByPaymentId };
+    if (loanKind === 'family') return { type: 'family', amount: loan.amount, fundedDate: loan.fundedDate, repayDate: loan.repayDate, repaidToDate: loan.repaidToDate || 0, repaidByPaymentId };
     return null;
   }, [loanKind, loan]);
 
@@ -96,6 +99,7 @@ export default function CashPlanPage() {
       base,
       upside: computeCashPlan(patched, today, full, 'upside').answers,
       downside: computeCashPlan(patched, today, full, 'downside').answers,
+      warnings: computeOutlook(patched, today, full).warnings,
     };
   }, [patched, inputs, loanInput, today]);
 
@@ -175,6 +179,7 @@ export default function CashPlanPage() {
         </div>
       </div>
       {msg && <div className="mb-3 p-2 text-sm rounded" style={{ border: `1px solid ${C.warn}`, color: C.navy }}>{msg}</div>}
+      <CashWarningsBox warnings={plans.warnings} />
 
       <Card>
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
@@ -217,12 +222,31 @@ export default function CashPlanPage() {
             </>
           )}
           {loanKind === 'family' && (
-            <label className="flex flex-col">
-              <span style={{ color: C.steel }}>Repay (balloon)</span>
-              <input type="date" className="border rounded px-2 py-1" value={loan.repayDate} onChange={(e) => setLoan({ ...loan, repayDate: e.target.value })} />
-            </label>
+            <>
+              <label className="flex flex-col">
+                <span style={{ color: C.steel }}>Repay (balloon)</span>
+                <input type="date" className="border rounded px-2 py-1" value={loan.repayDate} onChange={(e) => setLoan({ ...loan, repayDate: e.target.value })} />
+              </label>
+              <Num label="Repaid so far" value={loan.repaidToDate} onChange={(v) => setLoan({ ...loan, repaidToDate: v })} />
+            </>
           )}
         </div>
+        {loanKind !== 'none' && (
+          <label className="flex flex-col text-sm mt-3 max-w-xl">
+            <span style={{ color: C.steel }}>Repaid by (the “In” deal payment that pays it back — borrowing rule)</span>
+            <select className="border rounded px-2 py-1" value={loan.repaidByPaymentId ?? ''} onChange={(e) => setLoan({ ...loan, repaidByPaymentId: e.target.value })}>
+              <option value="">— not named —</option>
+              {base.deals.filter((d) => d.status === 'in' && d.date >= loan.fundedDate).map((d) => (
+                <option key={d.paymentId} value={d.paymentId}>{d.date} · {d.dealName}{d.paymentName ? ` — ${d.paymentName}` : ''} · {money(d.cashIn)}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <ExtraDrawsEditor
+          draws={inputs.extraDraws ?? []}
+          today={today}
+          onChange={(extraDraws) => setInputs({ ...inputs, extraDraws })}
+        />
       </Card>
 
       <Card>
