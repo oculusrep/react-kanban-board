@@ -1426,8 +1426,10 @@ const OmTab: React.FC<{
           <Field label="Broker"><input className={inputCls} value={f.broker_name} onChange={set('broker_name')} /></Field>
           <Field label="Brokerage"><input className={inputCls} value={f.brokerage} onChange={set('brokerage')} /></Field>
           <Field label="List Date"><input type="date" className={inputCls} value={f.list_date} onChange={set('list_date')} /></Field>
-          <Field label="Asking Price"><input className={inputCls} value={f.asking_price} onChange={set('asking_price')} /></Field>
-          <Field label="Asking Cap %"><input className={inputCls} value={f.asking_cap_rate} onChange={set('asking_cap_rate')} /></Field>
+          <NumField label="Asking Price" kind="currency" value={f.asking_price}
+            onChange={(v) => setF((p) => ({ ...p, asking_price: v }))} />
+          <NumField label="Asking Cap %" kind="percent" decimals={2} value={f.asking_cap_rate}
+            onChange={(v) => setF((p) => ({ ...p, asking_cap_rate: v }))} />
           <Field label="Source URL"><input className={inputCls} value={f.source_url} onChange={set('source_url')} /></Field>
           <Field label="Lease in Place" className="col-span-2">
             <select className={inputCls} value={f.lease_comp_id} onChange={set('lease_comp_id')}>
