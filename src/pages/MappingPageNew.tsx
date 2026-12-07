@@ -49,6 +49,7 @@ import DemographicsAnalysisSlideout, {
 import CachedDemographicsLayer from '../components/mapping/layers/CachedDemographicsLayer';
 import CompDatabaseLayer from '../components/mapping/layers/CompDatabaseLayer';
 import CompDetailSlideout from '../components/mapping/slideouts/CompDetailSlideout';
+import ListingSlideout from '../components/listings/ListingSlideout';
 import CompContextMenu from '../components/mapping/CompContextMenu';
 import { CompProperty, compCoords } from '../lib/compTypes';
 import PropertyContextMenu from '../components/mapping/PropertyContextMenu';
@@ -227,6 +228,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   const [selectedComp, setSelectedComp] = useState<CompProperty | null>(null);
   // Comp Database: also draw comps the NNN listing intake created that await review.
   const [showPendingComps, setShowPendingComps] = useState(true);
+  // NNN listing sidebar opened over the map (review page "Show on map", ?listing=<offering id>).
+  // Its comp's pin stays highlighted; clicking another listing's pin switches the sidebar.
+  const [mapListing, setMapListing] = useState<{ listingId: string; compId: string } | null>(null);
   const [compCreateAt, setCompCreateAt] = useState<{ lat: number; lng: number } | null>(null);
   const [verifyingCompId, setVerifyingCompId] = useState<string | null>(null);
   // Placing an UNMAPPED comp by hand (Unmapped queue → Drop a pin), the comp twin of
@@ -980,6 +984,54 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search, mapInstance]);
+
+  // Center a comp's pin in the map area left of a right-side sidebar (480px wide).
+  const focusCompPin = (comp: CompProperty) => {
+    const c = compCoords(comp);
+    if (!mapInstance || !c) return;
+    mapInstance.panTo({ lat: c.lat, lng: c.lng });
+    if ((mapInstance.getZoom() ?? 0) < 16) mapInstance.setZoom(16);
+    mapInstance.panBy(240, 0);
+  };
+
+  // Open one NNN listing's sidebar on the map and highlight its pin.
+  const openListingOnMap = async (listingId: string) => {
+    const { data: om, error } = await supabase
+      .from('operating_memorandum').select('id, comp_property_id').eq('id', listingId).maybeSingle();
+    if (error || !om) { showToast('That listing no longer exists', { type: 'error' }); return; }
+    const { data: comp } = await supabase.from('comp_property').select('*').eq('id', om.comp_property_id).maybeSingle();
+    if (!layerState.comp_database?.isVisible) toggleLayer('comp_database');
+    if ((comp as CompProperty | null)?.review_status === 'pending_review') setShowPendingComps(true);
+    setSelectedComp(null);
+    setCompCreateAt(null);
+    setMapListing({ listingId: om.id, compId: om.comp_property_id });
+    if (comp && compCoords(comp as CompProperty)) focusCompPin(comp as CompProperty);
+    else showToast('This listing has no map location yet', { type: 'info' });
+  };
+
+  // /mapping?listing=<offering id>: consumed so a refresh doesn't re-pan.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const listingId = params.get('listing');
+    if (!listingId || !mapInstance) return;
+    params.delete('listing');
+    window.history.replaceState({}, '', `${location.pathname}${params.toString() ? '?' + params.toString() : ''}`);
+    openListingOnMap(listingId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search, mapInstance]);
+
+  // A comp pin click while the listing sidebar is open: a pin with an offering switches the
+  // sidebar to that listing (review pin by pin); any other pin opens the comp as usual.
+  const handleCompPinClick = async (comp: CompProperty & { om_count?: number }) => {
+    if (mapListing && (comp.om_count ?? 0) > 0) {
+      const { data } = await supabase
+        .from('operating_memorandum').select('id').eq('comp_property_id', comp.id)
+        .order('first_seen_at', { ascending: false }).limit(1).maybeSingle();
+      if (data) { setMapListing({ listingId: data.id, compId: comp.id }); return; }
+    }
+    setCompCreateAt(null);
+    setSelectedComp(comp);
+  };
 
   // Handle property centering from URL parameter (without verify mode)
   useEffect(() => {
@@ -4040,9 +4092,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               map={mapInstance}
               isVisible={canAccess('can_view_layer_comp_database') && (layerState.comp_database?.isVisible || false)}
               showPending={showPendingComps}
-              selectedCompId={selectedComp?.id ?? null}
+              selectedCompId={selectedComp?.id ?? mapListing?.compId ?? null}
               verifyingCompId={verifyingCompId}
-              onPinClick={(comp) => { setCompCreateAt(null); setSelectedComp(comp); }}
+              onPinClick={handleCompPinClick}
               onPinRightClick={(comp, x, y) => setCompContextMenu({ isVisible: true, x, y, comp })}
               onLocationVerified={async (compId, lat, lng) => {
                 try {
@@ -4658,6 +4710,22 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
           onSaved={() => { refreshLayer('comp_database'); setCompUnplacedRefreshToken((n) => n + 1); }}
           onStartDroppingPin={startCompPinDrop}
           isDroppingPin={!!selectedComp && pinDropCompId === selectedComp.id}
+        />
+      )}
+
+      {mapListing && (
+        <ListingSlideout
+          listingId={mapListing.listingId}
+          topOffset={showPropertySearch ? 45 : 0}
+          onClose={() => setMapListing(null)}
+          onChanged={() => refreshLayer('comp_database')}
+          onOpenComp={async (compId) => {
+            const { data } = await supabase.from('comp_property').select('*').eq('id', compId).maybeSingle();
+            if (data) { setCompCreateAt(null); setSelectedComp(data as CompProperty); }
+          }}
+          onShowOnMap={(l) => {
+            if (l.lat != null && l.lng != null) focusCompPin({ latitude: l.lat, longitude: l.lng, verified_latitude: null, verified_longitude: null } as CompProperty);
+          }}
         />
       )}
 

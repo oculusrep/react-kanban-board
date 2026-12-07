@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { ListingFacts, fetchListingFacts, fmtMoney, fmtPct, fmtDateET } from '../lib/compListings';
 import { CompProperty, GeocodeStatus, LISTING_STATUS_LABEL, unmappedReasonLabel } from '../lib/compTypes';
@@ -95,6 +95,9 @@ export default function ListingReviewPage() {
   }, [unmappedIds]);
 
   const openCompById = (compId: string) => setParam('comp', compId);
+  const navigate = useNavigate();
+  // "Show on map": the map opens this same listing sidebar over its highlighted pin.
+  const showListingOnMap = (l: ListingFacts) => navigate(`/mapping?listing=${l.listing_id}`);
 
   // ?comp=<id> opens the comp slideout over the queue — the link VA tasks carry.
   useEffect(() => {
@@ -253,6 +256,7 @@ export default function ListingReviewPage() {
           onClose={() => select(null)}
           onChanged={load}
           onOpenComp={openCompById}
+          onShowOnMap={showListingOnMap}
         />
       )}
       {openComp && (
