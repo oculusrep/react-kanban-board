@@ -116,3 +116,26 @@ Known limits before it can sit inside a window (step 2 work):
 - Pages underneath need to refresh when a deal changes in the window — pass a change event through the provider (callers subscribe) rather than each caller wiring `onDealUpdated`.
 - Mobile: windows should render as full-screen sheets; the dock becomes a single "1 deal open" pill.
 - Unsaved-edit preservation depends on keeping minimized windows mounted; cap the count to keep memory and Supabase subscriptions bounded.
+
+## Proposal: retire the right-hand slideout on the deal screen (map keeps it)
+
+The deal page currently shows **two tab bars at once**: the main tabs (Details, Commission, Payments, Critical Dates, Docs, Activity, Files, Notes) and the green rail's own tabs (Data, Contacts, Files, Tasks, Chat). Files appears in both; Notes/Activity/Chat/Tasks are four places for "what's happening on this deal"; Contacts exists only in the rail. The rail overlays the page (fixed 500px), so it also has a show/hide toggle and auto-collapses on Critical Dates.
+
+Proposed replacement — one record screen, no overlay:
+
+1. **Summary header (always visible):** deal name, client, property, stage, fee, next payment (amount + date), target close. Covers most "glance" uses of the rail.
+2. **Tabs:**
+   - **Overview:** deal fields (today's Details) and the deal's economics (today's rail Data: sqft, acres, rent, NNN, TI, purchase price, delivery, plus "Original Site Submit Values"), side by side on wide screens, stacked on narrow. Critical-dates summary.
+   - **Site:** demographics, Site Story, packages (from the rail).
+   - **Money:** Commission + Payments.
+   - **Contacts:** from the rail (with deal-level roles).
+   - **Activity:** one timeline merging Activity, Notes, Chat, Tasks.
+   - **Files & Docs:** merges both Files and Docs.
+   - Critical Dates stays its own wide tab until the Overview summary proves enough.
+3. **Optional on very wide screens (≥1400px):** a slim, non-overlay "Key facts" column inside the layout. It's part of the page, not a slideout, so it works the same inside the deal window.
+
+Constraints:
+- Reuse `DealDataTab` / `DemographicsSection` / `PackagePanel` as sections; no copies.
+- Keep the site_submit vs deal ownership split visible ("Original Site Submit Values" stays read-only); see SITE_SUBMIT_DEAL_DATA_OWNERSHIP.md.
+- Map pin slideout is unchanged.
+- Ships behind the same per-user preference; the current page layout stays the default until Mike approves.
