@@ -29,6 +29,8 @@ interface CompDetailSlideoutProps {
   onClose: () => void;
   onSaved?: (compId: string) => void;             // fired after any change that affects the map
   topOffset?: number;
+  /** Distance from the right edge, so it can sit beside another sidebar (the map's listing sidebar). */
+  rightOffset?: number;
   /** Map only: start placing this unmapped comp by clicking the map. Off the map, the
    *  banner links to /mapping?place-comp=<id> instead. */
   onStartDroppingPin?: (compId: string) => void;
@@ -274,7 +276,7 @@ function draftToPayload(d: Draft): any {
 // MAIN SLIDEOUT
 // ===========================================================================
 const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
-  comp, createAt, onClose, onSaved, topOffset = 0, onStartDroppingPin, isDroppingPin,
+  comp, createAt, onClose, onSaved, topOffset = 0, rightOffset = 0, onStartDroppingPin, isDroppingPin,
 }) => {
   const { zIndex, bringToFront } = useOverlayStack();
   const [tab, setTab] = useState<Tab>('overview');
@@ -423,8 +425,8 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
   return (
     <div
       onMouseDown={bringToFront}
-      className="fixed right-0 bg-white border-l border-gray-200 shadow-xl flex flex-col w-[560px]"
-      style={{ zIndex, top: `${67 + topOffset}px`, height: `calc(100vh - ${67 + topOffset}px - 20px)` }}
+      className="fixed bg-white border-l border-gray-200 shadow-xl flex flex-col w-[560px]"
+      style={{ zIndex, right: `${rightOffset}px`, top: `${67 + topOffset}px`, height: `calc(100vh - ${67 + topOffset}px - 20px)` }}
     >
       <CompHeader
         draft={draft}

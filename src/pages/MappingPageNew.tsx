@@ -985,14 +985,17 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search, mapInstance]);
 
-  // Center a comp's pin in the map area left of a right-side sidebar (480px wide).
-  const focusCompPin = (comp: CompProperty) => {
+  // Center a comp's pin in the map area left of the right-side sidebars (default: the
+  // 480px listing sidebar; 1040 with the comp panel open beside it).
+  const focusCompPin = (comp: CompProperty, coveredPx = 480) => {
     const c = compCoords(comp);
     if (!mapInstance || !c) return;
     mapInstance.panTo({ lat: c.lat, lng: c.lng });
     if ((mapInstance.getZoom() ?? 0) < 16) mapInstance.setZoom(16);
-    mapInstance.panBy(240, 0);
+    mapInstance.panBy(coveredPx / 2, 0);
   };
+  // Bumped when the comp panel saves, so the listing sidebar beside it reloads.
+  const [mapListingRefresh, setMapListingRefresh] = useState(0);
 
   // Open one NNN listing's sidebar on the map and highlight its pin.
   const openListingOnMap = async (listingId: string) => {
@@ -4706,8 +4709,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
           comp={selectedComp}
           createAt={compCreateAt}
           topOffset={showPropertySearch ? 45 : 0}
+          rightOffset={mapListing ? 480 : 0}
           onClose={() => { setSelectedComp(null); setCompCreateAt(null); }}
-          onSaved={() => { refreshLayer('comp_database'); setCompUnplacedRefreshToken((n) => n + 1); }}
+          onSaved={() => { refreshLayer('comp_database'); setCompUnplacedRefreshToken((n) => n + 1); setMapListingRefresh((n) => n + 1); }}
           onStartDroppingPin={startCompPinDrop}
           isDroppingPin={!!selectedComp && pinDropCompId === selectedComp.id}
         />
@@ -4715,13 +4719,19 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
 
       {mapListing && (
         <ListingSlideout
+          key={`${mapListing.listingId}:${mapListingRefresh}`}
           listingId={mapListing.listingId}
           topOffset={showPropertySearch ? 45 : 0}
           onClose={() => setMapListing(null)}
           onChanged={() => refreshLayer('comp_database')}
           onOpenComp={async (compId) => {
             const { data } = await supabase.from('comp_property').select('*').eq('id', compId).maybeSingle();
-            if (data) { setCompCreateAt(null); setSelectedComp(data as CompProperty); }
+            if (data) {
+              setCompCreateAt(null);
+              setSelectedComp(data as CompProperty);
+              // The comp panel opens beside the listing sidebar; keep the pin in view.
+              focusCompPin(data as CompProperty, 1040);
+            }
           }}
           onShowOnMap={(l) => {
             if (l.lat != null && l.lng != null) focusCompPin({ latitude: l.lat, longitude: l.lng, verified_latitude: null, verified_longitude: null } as CompProperty);
