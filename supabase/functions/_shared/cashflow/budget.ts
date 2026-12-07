@@ -13,6 +13,7 @@
  * - Household / personal spending is not in account_budget and never enters company cash.
  */
 import { addDays, monthlyOccurrences, CashEvent, CASH_CONFIG } from './calendar.ts';
+import type { CashPlanInputs } from './cashPlan.ts';
 
 export interface BudgetLine {
   year: number;
@@ -47,6 +48,8 @@ export interface BudgetData {
   budget: BudgetLine[];
   expenseActuals: ExpenseActual[];
   payroll: PayrollSettings | null;
+  /** Saved "Will it pay?" plan inputs (app_settings.cash_plan_inputs), shared by the page and the tools. */
+  cashPlanInputs: Partial<CashPlanInputs> | null;
 }
 
 export const BUDGET_CONFIG = {
@@ -72,6 +75,7 @@ export const BUDGET_CONFIG = {
   ACTUAL_ACCOUNT_TYPES: ['Expense', 'Other Expense'],
   ACTUAL_MONTHS: 6,
   PAYROLL_SETTING_KEY: 'mike_w2_payroll',
+  CASH_PLAN_SETTING_KEY: 'cash_plan_inputs',
   EMPLOYER_TAX_PCT_DEFAULT: 0.0765,
 } as const;
 
@@ -99,8 +103,13 @@ export async function loadBudgetData(supabase: Client, today: string): Promise<B
       .select('year, qb_account_id, jan, feb, mar, apr, may, jun, jul, aug, sep, oct, nov, dec')
       .in('year', [year - 1, year, year + 1]),
     supabase.from('qb_account').select('qb_account_id, name, fully_qualified_name, account_type'),
-    supabase.from('app_settings').select('value').eq('key', BUDGET_CONFIG.PAYROLL_SETTING_KEY).maybeSingle(),
+    supabase.from('app_settings').select('key, value').in('key', [BUDGET_CONFIG.PAYROLL_SETTING_KEY, BUDGET_CONFIG.CASH_PLAN_SETTING_KEY]),
   ]);
+  const settingRows = (setting || []) as { key: string; value: unknown }[];
+  const settingVal = (k: string) => {
+    const v = settingRows.find((r) => r.key === k)?.value;
+    return typeof v === 'string' ? JSON.parse(v) : v ?? null;
+  };
   if (lErr) throw lErr;
   if (aErr) throw aErr;
   const acct = new Map<string, { name: string; type: string }>(
@@ -138,7 +147,12 @@ export async function loadBudgetData(supabase: Client, today: string): Promise<B
     if (!data || data.length < 1000) break;
   }
 
-  return { budget, expenseActuals, payroll: parsePayroll(setting?.value) };
+  return {
+    budget,
+    expenseActuals,
+    payroll: parsePayroll(settingVal(BUDGET_CONFIG.PAYROLL_SETTING_KEY)),
+    cashPlanInputs: (settingVal(BUDGET_CONFIG.CASH_PLAN_SETTING_KEY) as Partial<CashPlanInputs> | null) ?? null,
+  };
 }
 
 function parsePayroll(raw: unknown): PayrollSettings | null {

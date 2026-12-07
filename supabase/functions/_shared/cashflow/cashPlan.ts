@@ -52,6 +52,7 @@ export interface PlanDealPayment {
   dealName: string;
   paymentId: string;
   paymentName: string | null;
+  paymentSequence: number | null;
   date: string;
   status: CashPlanStatus;
   statusIsDefault: boolean;
@@ -91,10 +92,11 @@ export function planDealPayments(data: CashData, today: string, end: string): Pl
     const net = computeHouseNet(p, 'cash');
     const mike = mikeBy.get(p.id) || 0;
     out.push({
-      dealId: p.deal_id,
+      dealId: p.deal_id ?? '',
       dealName: p.deal?.deal_name || 'Unknown deal',
       paymentId: p.id,
       paymentName: p.payment_name,
+      paymentSequence: p.payment_sequence ?? null,
       date: p.payment_date_estimated,
       status: effectiveStatus(p.deal),
       statusIsDefault: !p.deal?.cash_plan_status,
@@ -245,6 +247,7 @@ export function computeCashPlan(data: CashData, today: string, partial: Partial<
     loan: null,
     cushion: data.cushion || CASH_PLAN_DEFAULTS.cushion,
     end: CASH_PLAN_DEFAULTS.end,
+    ...(data.cashPlanInputs ?? {}),
     ...partial,
   };
   const fixed = fixedEvents(data, today, inputs);
@@ -290,5 +293,40 @@ export function computeCashPlan(data: CashData, today: string, partial: Partial<
       'No tax reserve in this plan.',
       `Start: Operating book balance ${r2(fixed.startBalance)} (QBO).`,
     ],
+  };
+}
+
+/** Compact JSON for get_cash_position / get_owner_cash: the saved plan, three scenarios, plain answers. */
+export function cashPlanReport(data: CashData, today: string, opts: { includeMikeShare: boolean } = { includeMikeShare: true }) {
+  const plan = computeCashPlan(data, today);
+  const per = (sc: PlanScenario) => {
+    const a = sc === 'base' ? plan.answers : computeCashPlan(data, today, {}, sc).answers;
+    return {
+      lowest: a.lowest,
+      loan_needed_for_cushion: a.loanNeeded,
+      loan_basis: a.loanNeededNote,
+      owner_pay_supported_monthly: a.ownerPaySupported,
+      month_end_cash: plan.scenarios[sc].months.map((m) => ({ month: m.month, end_cash: m.endCash, low: m.low })),
+    };
+  };
+  const by = (st: CashPlanStatus) => plan.deals.filter((d) => d.status === st);
+  const sum = (ds: PlanDealPayment[]) => r2(ds.reduce((t, d) => t + d.cashIn, 0));
+  return {
+    what: 'Will-it-pay cash plan (/admin/cash-plan): BASE = IN deals at 100%, UPSIDE = all deals at 100%, DOWNSIDE = BASE minus picked deals. No probability weighting.',
+    inputs: plan.inputs,
+    start_balance: plan.startBalance,
+    base: per('base'),
+    upside: per('upside'),
+    downside: { ...per('downside'), removed_deal_ids: plan.inputs.downsideDealIds },
+    deals: {
+      in: { payments: by('in').length, cash_in: sum(by('in')) },
+      not_sure: { payments: by('not_sure').length, cash_in: sum(by('not_sure')) },
+      needs_review: [...new Set(plan.deals.filter((d) => d.reviewNote).map((d) => `${d.dealName}: ${d.reviewNote}`))],
+      payments: plan.deals.map((d) => ({
+        deal: d.dealName, deal_id: d.dealId, status: d.status, status_is_default: d.statusIsDefault, date: d.date,
+        ...(opts.includeMikeShare ? { company: d.company, mike: d.mike } : { cash_in: d.cashIn }),
+      })),
+    },
+    notes: plan.notes,
   };
 }

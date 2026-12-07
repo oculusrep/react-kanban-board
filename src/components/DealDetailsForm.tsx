@@ -1,5 +1,6 @@
 // components/DealDetailsForm.tsx
 import { useState, useEffect, useRef, useCallback } from "react";
+import { CashPlanStatusControl } from './cashplan/CashPlanStatusControl';
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
 import { prepareInsert, prepareUpdate } from "../lib/supabaseHelpers";
@@ -1222,6 +1223,7 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
             />
           </div>
         </div>
+        {!isNewDeal && deal.id && <CashPlanStatusControl dealId={deal.id} probability={form.probability} />}
       </Section>
 
       {/* SECTION: Dates / Timeline */}

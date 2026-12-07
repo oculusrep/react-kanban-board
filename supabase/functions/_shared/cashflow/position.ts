@@ -6,6 +6,7 @@ import { buildCalendar, CASH_CONFIG, daysBetween } from './calendar.ts';
 import { CashData } from './data.ts';
 import { buildCashEvents, isOpenPayment } from './events.ts';
 import { budgetVsActual } from './budget.ts';
+import { cashPlanReport } from './cashPlan.ts';
 import { computeProjections } from './bundle.ts';
 import { Projection } from './projection.ts';
 
@@ -157,6 +158,7 @@ export function getCashPosition(data: CashData, today: string) {
       mike_w2_payroll_entered: s.budget.payrollEntered,
       budget_vs_actual_last_6_months: budgetVsActual(data, today),
     },
+    cash_plan: cashPlanReport(data, today, { includeMikeShare: false }),
     not_counted: {
       past_due_on_committed_deals: { count: s.notCounted.pastDueCommitted.count, net: r2(s.notCounted.pastDueCommitted.total) },
       below_threshold_in_45_days: { count: s.notCounted.belowThreshold.count, net: r2(s.notCounted.belowThreshold.total) },

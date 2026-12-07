@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowLeft } from 'lucide-react';
 import { useCashData } from '../components/cashflow/useCashData';
+import { CashPlanSummary } from '../components/cashplan/CashPlanSummary';
 import { todayET } from '../../supabase/functions/_shared/cashflow/calendar.ts';
 import {
   computeOwnerCash,
@@ -208,6 +209,8 @@ export default function OwnerCashPage() {
             />
           </div>
         </div>
+
+        <CashPlanSummary data={data!} today={today} />
         {scenario === 'pipeline' && (
           <p className="text-xs text-gray-500">
             Weighted pipeline = deals ≥90% at full amount, other deals × probability (same rule as the Cash tab, so it ties out).

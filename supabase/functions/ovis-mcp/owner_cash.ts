@@ -9,6 +9,7 @@ import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-
 import { loadCashData } from '../_shared/cashflow/data.ts';
 import { todayET } from '../_shared/cashflow/calendar.ts';
 import { computeOwnerCash, ownerCashReport } from '../_shared/cashflow/ownerCash.ts';
+import { cashPlanReport } from '../_shared/cashflow/cashPlan.ts';
 
 /** Mike's auth user id — same value as src/components/OwnerRoute.tsx OWNER_AUTH_USER_ID. */
 const OWNER_AUTH_USER_ID = 'fe6e516f-11e1-4a3b-b914-910d59d9e8df';
@@ -42,5 +43,6 @@ export async function toolGetOwnerCash(
     if (error || admin !== true) throw fail('get_owner_cash is owner-only.');
   }
   const data = await loadCashData(service);
-  return ownerCashReport(computeOwnerCash(data, todayET()));
+  const today = todayET();
+  return { ...ownerCashReport(computeOwnerCash(data, today)), cash_plan: cashPlanReport(data, today) };
 }

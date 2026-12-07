@@ -89,6 +89,7 @@ export interface PaymentRow {
   id: string;
   deal_id: string | null;
   payment_name: string | null;
+  payment_sequence?: number | null;
   payment_amount: number | null;
   referral_fee_usd: number | null;
   referral_fee_paid: boolean | null;
@@ -264,7 +265,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       supabase
         .from("payment")
         .select(
-          `id, deal_id, payment_name, payment_amount, referral_fee_usd, referral_fee_paid, agci,
+          `id, deal_id, payment_name, payment_sequence, payment_amount, referral_fee_usd, referral_fee_paid, agci,
                    payment_date_estimated, payment_date_source, payment_received, payment_received_date, referral_fee_planned_pay_date,
                    write_off_reason, written_off_at, qb_invoice_id, qb_invoice_number,
                    deal:deal_id (${DEAL_SELECT})`,
