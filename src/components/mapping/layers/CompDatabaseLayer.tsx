@@ -10,12 +10,12 @@ const COLOR_LEASE = '#002147';  // midnight    — has lease comp(s), no sale
 const COLOR_EMPTY = '#8FA9C8';  // light slate — location only, no comps yet
 const COLOR_AVAILABLE = '#F59E0B'; // amber    — available / being marketed
 const COLOR_OM_RING = '#A27B5C'; // terracotta — has an Operating Memorandum
-const COLOR_PENDING = '#A27B5C'; // terracotta outline, hollow — NNN intake comp awaiting review
+const COLOR_PENDING = '#A27B5C'; // terracotta, solid — NNN intake comp awaiting review
 
 export interface CompDatabaseLayerProps {
   map: google.maps.Map | null;
   isVisible: boolean;
-  /** Also draw comps the NNN listing intake created that await review (hollow pins). Rejected comps are never drawn. */
+  /** Also draw comps the NNN listing intake created that await review (solid terracotta pins). Rejected comps are never drawn. */
   showPending?: boolean;
   onPinClick?: (comp: CompPropertyWithCounts) => void;
   onPinRightClick?: (comp: CompPropertyWithCounts, screenX: number, screenY: number) => void;
@@ -34,8 +34,8 @@ function pinColor(c: CompPropertyWithCounts): string {
 function createCompIcon(c: CompPropertyWithCounts, selected: boolean): google.maps.Icon {
   const size = selected ? 30 : 22;
   const pending = c.review_status === 'pending_review';
-  const fill = pending ? '#FFFFFF' : pinColor(c);
-  const stroke = selected ? '#FFD54A' : pending ? COLOR_PENDING : '#FFFFFF';
+  const fill = pending ? COLOR_PENDING : pinColor(c);
+  const stroke = selected ? '#FFD54A' : '#FFFFFF';
   const omRing = c.om_count > 0
     ? `<circle cx="12" cy="12" r="11" fill="none" stroke="${COLOR_OM_RING}" stroke-width="1.5" stroke-dasharray="3 2"/>`
     : '';
@@ -68,7 +68,7 @@ function availTooltip(a: any): string {
 const CompDatabaseLayer: React.FC<CompDatabaseLayerProps> = ({
   map,
   isVisible,
-  showPending = false,
+  showPending = true,
   onPinClick,
   onPinRightClick,
   onLocationVerified,

@@ -226,7 +226,7 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   // Comp Database slideout — independent of the shared pin-details state.
   const [selectedComp, setSelectedComp] = useState<CompProperty | null>(null);
   // Comp Database: also draw comps the NNN listing intake created that await review.
-  const [showPendingComps, setShowPendingComps] = useState(false);
+  const [showPendingComps, setShowPendingComps] = useState(true);
   const [compCreateAt, setCompCreateAt] = useState<{ lat: number; lng: number } | null>(null);
   const [verifyingCompId, setVerifyingCompId] = useState<string | null>(null);
   // Placing an UNMAPPED comp by hand (Unmapped queue → Drop a pin), the comp twin of
@@ -3502,7 +3502,7 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
                               onChange={(e) => setShowPendingComps(e.target.checked)}
                             />
                             Show pending NNN listings
-                            <span className="text-gray-400">(hollow pins ·{' '}
+                            <span className="text-gray-400">(terracotta pins ·{' '}
                               <Link to="/listings/review" className="underline">review</Link>)
                             </span>
                           </label>
