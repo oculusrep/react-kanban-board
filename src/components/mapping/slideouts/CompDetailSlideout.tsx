@@ -7,6 +7,7 @@ import geocodingService from '../../../services/geocodingService';
 import UserByIdDisplay from '../../shared/UserByIdDisplay';
 import ListingTimeline, { CalcBadge } from '../../listings/ListingTimeline';
 import FileManager from '../../FileManager/FileManager';
+import CompContactsTab from '../../comps/CompContactsTab';
 import PortalChatTab from '../../portal/PortalChatTab';
 import {
   CompProperty, LeaseComp, SaleComp, OperatingMemorandum, CompNote, CompAvailability,
@@ -21,7 +22,7 @@ import {
   capRateFromNoiPrice, pricePsf, salesPsf, buildRentSchedule, leaseExpiration,
 } from '../../../lib/compCalculators';
 
-type Tab = 'overview' | 'leases' | 'sales' | 'om' | 'availability' | 'files' | 'notes';
+type Tab = 'overview' | 'leases' | 'sales' | 'om' | 'availability' | 'contacts' | 'files' | 'notes';
 
 interface CompDetailSlideoutProps {
   comp: CompProperty | null;                      // existing comp being viewed/edited
@@ -479,13 +480,14 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
 
       {compId && (
         <>
-          <div className="flex border-b border-gray-200 px-3 flex-shrink-0">
+          <div className="flex border-b border-gray-200 px-3 flex-shrink-0 overflow-x-auto whitespace-nowrap">
             {([
               ['overview', 'Overview'],
               ['leases', `Leases (${leases.length})`],
               ['sales', `Sales (${sales.length})`],
               ['om', `OM (${oms.length})`],
               ['availability', `Availability (${avails.length})`],
+              ['contacts', 'Contacts'],
               ['files', 'Files'],
               ['notes', 'Chat'],
             ] as [Tab, string][]).map(([key, label]) => (
@@ -526,6 +528,7 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
                 reload={() => { loadChildren(compId); onSaved?.(compId); }}
                 onDirtyChange={setChildDirty} />
             )}
+            {tab === 'contacts' && <CompContactsTab compId={compId} />}
             {tab === 'files' && (
               <FileManager entityType="comp_property" entityId={compId} />
             )}
