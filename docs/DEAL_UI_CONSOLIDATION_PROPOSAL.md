@@ -1,6 +1,6 @@
 # Deal UI Consolidation Proposal
 
-**Status:** Proposal — not built
+**Status:** Step 1 done (2026-12-07); steps 2+ not built
 **Date:** 2026-12-07
 **Builds on:** [OVIS_OVERLAY_UX.md](OVIS_OVERLAY_UX.md), [OVERLAY_STACKING.md](OVERLAY_STACKING.md)
 
@@ -67,6 +67,38 @@ While extracting `DealWorkspace`:
 - **Eight tabs is a lot.** Consider: Overview (incl. critical dates summary) · Money (commission + payments — they're already cross-linked via `onSwitchToPayments`) · Activity (activity + notes as one timeline) · Files & Docs. Four tabs instead of eight.
 - **Sticky header with the five numbers you check most** — stage, fee, next payment due/amount, target close, client — visible on every tab, so a quick look often needs no tab click at all.
 - **"Peek" mode:** hovering a deal name in a report table shows a small card with those same header numbers; click opens the window. Many report lookups would end there.
+
+## Rollout rule: nothing old is removed until Mike says so
+
+Other users need to be eased in. Until Mike explicitly approves removal:
+
+- `/deal/:dealId`, `DealDetailsSlideout`, the map's green deal sidebar, and every existing `navigate('/deal/…')` keep working exactly as they do now.
+- The deal window ships **opt-in per user** (OVIS has no feature-flag mechanism yet; add a per-user preference, default off). With it off, every entry point behaves as today.
+- Removal of `DealDetailsSlideout` (step 4) and the navigate sweep (step 5) become "switch behind the preference", not "replace".
+
+## Slideouts vs. windows: keep both, each for its job
+
+Slideouts are **not** going away, on the map especially.
+
+| | Slideout (right edge) | Floating window + dock |
+|---|---|---|
+| Good for | Quick context tied to *where you are*: a map pin, a kanban card, a row | Deep work on one object while doing something else |
+| Pros | Map stays visible and pannable beside it; one click; already familiar to every user; pin ↔ panel connection is obvious | Large enough for all 8 deal tabs; minimizes to a dock tab without losing edits; several deals open at once; same screen from every entry point |
+| Cons | Narrow: full deal (commission, payments tables) is cramped; stacking more than two gets confusing; covers the right side of tables/maps | Covers more of what's underneath while open; a new pattern users have to learn; minimized state is one more thing to manage |
+
+Recommended split:
+- **Map pins (property, site submit, deal):** stay slideouts. The compact deal sidebar gets an **Expand** button that opens the full deal window.
+- **Search, pipeline cards, reports, payment screens:** deal window (behind the preference).
+- **Property** gets the same treatment later (`PropertyWorkspace` + window); its map slideout stays.
+
+## Step 1 — done
+
+`src/components/deals/DealWorkspace.tsx` holds the whole deal screen and takes `dealId`, `requestedTab`, `newDealType`, `manageDocumentTitle`, and `onDealCreated` / `onDealDeleted` / `onDealNotFound` callbacks. It reads no route params and never navigates. `src/pages/DealDetailsPage.tsx` is now a ~35-line shell that maps the URL onto those props and turns the callbacks into the same navigation as before. No behavior change.
+
+Known limits before it can sit inside a window (step 2 work):
+- The deal-data rail (`SharedSiteSubmitSidebar`) and the site-submit/property slideouts are `position: fixed` with `topOffset={116}`, i.e. sized to the page. In a window they need an inline/contained mode.
+- Root is `min-h-screen`; a window shell needs `h-full`.
+- New-deal creation inside a window isn't supported (the `'new'` → id handoff relies on the caller changing `dealId`).
 
 ## Suggested build order
 
