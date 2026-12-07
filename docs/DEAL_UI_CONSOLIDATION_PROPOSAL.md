@@ -139,3 +139,21 @@ Constraints:
 - Keep the site_submit vs deal ownership split visible ("Original Site Submit Values" stays read-only); see SITE_SUBMIT_DEAL_DATA_OWNERSHIP.md.
 - Map pin slideout is unchanged.
 - Ships behind the same per-user preference; the current page layout stays the default until Mike approves.
+
+## New deal screen — built (preview, opt-in)
+
+**Turn it on for a user:** User Management → that user's permission overrides → Deal Management → **New Deal Screen (preview)** (`can_use_new_deal_layout`). Off for everyone by default; with it off nothing changes.
+
+**Switching:** "Classic screen" link at the right of the tab bar; on the classic screen, users who have the permission see a "Try new deal screen" button (bottom-left). `?layout=new` / `?layout=classic` on `/deal/:id` forces either.
+
+**What it is** (`src/components/deals/DealWorkspaceNewLayout.tsx`, state still owned by `DealWorkspace`):
+- Header: the existing navy `DealHeaderBar` plus **Property** and **Next Payment** (next active, unreceived payment by estimated date).
+- Tabs: Overview (synopsis + deal form, with **Deal Terms** card beside it on wide screens / below on narrow) · Site (packages, demographics, market research, Site Story) · Money (Commission | Payments) · Critical Dates · Contacts · Activity (Activity | Notes | Tasks | Chat) · Files & Docs (Deal files | Site files | Docs).
+- No right-hand slideout. Its content is mounted inline through `SiteSubmitSidebar`'s new `embedded` / `embeddedSection` props, so data loading and editing are the same code as the map slideout. `DealDataTab` gained `showDemographics` (default true) so Terms and Site can split.
+- Old links keep working: `?tab=payments` → Money › Payments, `?tab=notes` → Activity › Notes, etc. New keys (`site`, `money`, `contacts`) fall back to the nearest classic tab on the classic screen.
+
+**Not yet (deliberately):**
+- Activity is sub-tabs, not one merged timeline. Merging needs a shared feed across `activity`, notes, tasks and portal chat; separate piece of work.
+- Tasks shows deal tasks, plus site-submit tasks when the deal has a linked submit (the slideout showed only the submit's tasks in that case).
+- The "View site submit details" and property slideouts opened from the deal form are still slideouts.
+- Not verified in a browser from this session (no `.env`); typecheck and `vite build` pass.

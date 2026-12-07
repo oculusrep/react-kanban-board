@@ -27,8 +27,12 @@ import DealSynopsis from '../DealSynopsis';
 import { useToast } from '../../hooks/useToast';
 import { useTrackPageView, useRecentlyViewed } from '../../hooks/useRecentlyViewed';
 import { BOR_TRANSACTION_TYPE_ID, MIKE_DEAL_TEAM_ID } from '../../lib/bor';
+import { usePermissions } from '../../hooks/usePermissions';
+import DealWorkspaceNewLayout, { TAB_LABELS } from './DealWorkspaceNewLayout';
 
-export const DEAL_WORKSPACE_TABS = ['overview', 'commission', 'payments', 'activity', 'files', 'critical-dates', 'notes'] as const;
+// Classic keys first; 'site' | 'money' | 'contacts' | 'docs' are new-screen keys
+// (the classic screen falls back to Details for 'site' / 'money' / 'contacts').
+export const DEAL_WORKSPACE_TABS = ['overview', 'commission', 'payments', 'activity', 'files', 'critical-dates', 'notes', 'docs', 'site', 'money', 'contacts'] as const;
 
 export interface DealWorkspaceProps {
   /** Deal id, or 'new' to start a blank deal. */
@@ -45,6 +49,8 @@ export interface DealWorkspaceProps {
   onDealDeleted?: () => void;
   /** The deal id doesn't exist (fires right after the error toast). */
   onDealNotFound?: () => void;
+  /** 'auto' (default) = new screen if the user has can_use_new_deal_layout, else classic. */
+  layout?: 'auto' | 'classic' | 'new';
 }
 
 export function DealWorkspace({
@@ -55,6 +61,7 @@ export function DealWorkspace({
   onDealCreated,
   onDealDeleted,
   onDealNotFound,
+  layout = 'auto',
 }: DealWorkspaceProps) {
   const [deal, setDeal] = useState<any>(null);
   const [activeTab, setActiveTab] = useState('overview');
@@ -78,6 +85,21 @@ export function DealWorkspace({
   const { trackView } = useTrackPageView();
   const { removeRecentItem } = useRecentlyViewed();
   const dealFormSaveRef = useRef<(() => Promise<void>) | null>(null);
+  const { hasPermission, loading: permissionsLoading } = usePermissions();
+  // Classic stays the default. The new screen is opt-in per user via the
+  // can_use_new_deal_layout permission (User Management), and can be forced
+  // either way with the layout prop (?layout=new|classic on the page).
+  const [layoutOverride, setLayoutOverride] = useState<'classic' | 'new' | null>(null);
+  const canUseNewLayout = hasPermission('can_use_new_deal_layout');
+  const resolvedLayout = layoutOverride ?? (layout === 'auto' ? (canUseNewLayout ? 'new' : 'classic') : layout);
+  const useNewLayout = resolvedLayout === 'new';
+
+  // New-screen tab keys have no classic equivalent; land on the nearest classic tab.
+  useEffect(() => {
+    if (useNewLayout || (layout === 'auto' && permissionsLoading)) return;
+    const classicFallback: Record<string, string> = { site: 'overview', contacts: 'overview', money: 'commission' };
+    if (classicFallback[activeTab]) setActiveTab(classicFallback[activeTab]);
+  }, [useNewLayout, activeTab, layout, permissionsLoading]);
 
   const actualDealId = dealId;
 
@@ -87,6 +109,20 @@ export function DealWorkspace({
       setActiveTab(requestedTab);
     }
   }, [requestedTab]);
+
+  const refreshDeal = async () => {
+    if (!actualDealId || actualDealId === 'new') return;
+    const { data } = await supabase.from('deal').select('*').eq('id', actualDealId).single();
+    if (data) setDeal(data);
+  };
+
+  // Overview click: refetch after a short delay so changes made by DB triggers
+  // (e.g. Critical Dates sync) have landed. Same as the classic Details tab.
+  const refreshDealAfterTriggers = async () => {
+    if (!actualDealId || actualDealId === 'new') return;
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await refreshDeal();
+  };
 
   // Listen for messages from iframe (site submit sidebar)
   useEffect(() => {
@@ -479,12 +515,170 @@ export function DealWorkspace({
     }
   };
 
-  if (!deal) {
+  if (!deal || (layout === 'auto' && permissionsLoading)) {
     return <div className="p-4">{actualDealId === 'new' ? 'Initializing new deal...' : 'Loading...'}</div>;
+  }
+
+  // Pieces both layouts render: on-demand site submit / property slideouts,
+  // toast, save-first prompt, delete confirmation.
+  const sharedOverlays = (
+    <>
+          {/* Site Submit Sidebar - Shows on top of Deal Sidebar when opened */}
+          {siteSubmitSidebarOpen && selectedSiteSubmitId && (
+            <SiteSubmitSidebar
+              siteSubmitId={selectedSiteSubmitId}
+              isMinimized={siteSubmitSidebarMinimized}
+              onMinimize={() => setSiteSubmitSidebarMinimized(!siteSubmitSidebarMinimized)}
+              onClose={() => setSiteSubmitSidebarOpen(false)}
+              propertySlideoutOpen={propertySlideoutOpen}
+            />
+          )}
+
+          {/* Property Details Slideout - Shows to the right of Site Submit Sidebar */}
+          {propertySlideoutOpen && propertyData && (
+            <LayerManagerProvider>
+              <PinDetailsSlideout
+                isOpen={propertySlideoutOpen}
+                onClose={() => {
+                  setPropertySlideoutOpen(false);
+                  setPropertyData(null);
+                  setSelectedPropertyId(null);
+                }}
+                data={propertyData}
+                type="property"
+                rightOffset={0}
+              />
+            </LayerManagerProvider>
+          )}
+    </>
+  );
+
+  const sharedDialogs = (
+    <>
+        {/* Toast Notification */}
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          visible={toast.visible}
+        />
+
+        {/* Create Deal Prompt for New Deals */}
+        {showCreateDealPrompt && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+            <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
+              <div className="p-6">
+                <h3 className="text-lg font-semibold text-gray-900 mb-2">Save Deal First</h3>
+                <p className="text-sm text-gray-600 mb-4">
+                  Please save "{deal?.deal_name || 'this deal'}" before switching to the {(pendingTab && TAB_LABELS[pendingTab]) || 'next'} tab.
+                </p>
+
+                {/* Validation Errors */}
+                {saveAttempted && dealValidationErrors.length > 0 && (
+                  <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md">
+                    <div className="flex items-start">
+                      <svg className="w-5 h-5 text-red-600 mr-2 mt-0.5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                      </svg>
+                      <div className="flex-1">
+                        <h4 className="text-sm font-medium text-red-800 mb-1">Please fix the following errors:</h4>
+                        <ul className="text-sm text-red-700 list-disc list-inside space-y-0.5">
+                          {dealValidationErrors.map((error, index) => (
+                            <li key={index}>{error}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-3">
+                  <button
+                    onClick={async () => {
+                      console.log('🔵 Save Deal Now button clicked');
+                      if (dealFormSaveRef.current) {
+                        console.log('✅ Calling save function...');
+                        await dealFormSaveRef.current();
+                        console.log('✅ Save function completed');
+                        // Dialog will close and navigation will happen via handleDealUpdate
+                      } else {
+                        console.log('❌ No save function found, closing dialog');
+                        // Fallback: close dialog and let user click Save button
+                        setShowCreateDealPrompt(false);
+                      }
+                    }}
+                    className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium text-sm"
+                  >
+                    Save Deal Now
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowCreateDealPrompt(false);
+                      setPendingTab(null);
+                      setSaveAttempted(false);
+                      setDealValidationErrors([]);
+                    }}
+                    className="w-full px-4 py-2 bg-white text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 font-medium text-sm"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Delete Confirmation Dialog */}
+        <ConfirmDialog
+          isOpen={showDeleteConfirm}
+          title="Delete Deal"
+          message="Are you sure you want to delete this deal? This action cannot be undone. All associated contacts, activities, and links to assignments/site submits will be removed. The original assignment and site submit records will remain."
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          onConfirm={confirmDelete}
+          onCancel={() => setShowDeleteConfirm(false)}
+        />
+    </>
+  );
+
+  if (useNewLayout) {
+    return (
+      <DealWorkspaceNewLayout
+        deal={deal}
+        isNewDeal={isNewDeal}
+        activeTab={activeTab}
+        criticalDatesMissing={criticalDatesMissing}
+        onTabChange={handleTabChange}
+        onOverviewClick={refreshDealAfterTriggers}
+        onDelete={handleDelete}
+        onRefresh={refreshDeal}
+        onDealSaved={handleDealUpdate}
+        onAsyncDealUpdate={handleAsyncDealUpdate}
+        onViewSiteSubmitDetails={handleViewSiteSubmitDetails}
+        onSaveRequest={(saveHandler) => { dealFormSaveRef.current = saveHandler; }}
+        onValidationChange={(errors) => {
+          const errorMessages = Object.values(errors);
+          setDealValidationErrors(errorMessages);
+          if (errorMessages.length > 0) setSaveAttempted(true);
+        }}
+        onSwitchToClassic={() => setLayoutOverride('classic')}
+        overlays={sharedOverlays}
+        dialogs={sharedDialogs}
+      />
+    );
   }
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col">
+      {canUseNewLayout && (
+        <button
+          onClick={() => setLayoutOverride('new')}
+          className="fixed bottom-4 left-4 z-40 text-xs px-3 py-1.5 rounded-full shadow"
+          style={{ backgroundColor: '#002147', color: '#FFFFFF' }}
+          title="Switch to the new deal screen (preview)"
+        >
+          Try new deal screen
+        </button>
+      )}
       {/* Deal Header Bar - Full Width */}
       <DealHeaderBar
         deal={deal}
@@ -803,123 +997,10 @@ export function DealWorkspace({
           </>
         )}
 
-        {/* Site Submit Sidebar - Shows on top of Deal Sidebar when opened */}
-        {siteSubmitSidebarOpen && selectedSiteSubmitId && (
-          <SiteSubmitSidebar
-            siteSubmitId={selectedSiteSubmitId}
-            isMinimized={siteSubmitSidebarMinimized}
-            onMinimize={() => setSiteSubmitSidebarMinimized(!siteSubmitSidebarMinimized)}
-            onClose={() => setSiteSubmitSidebarOpen(false)}
-            propertySlideoutOpen={propertySlideoutOpen}
-          />
-        )}
-
-        {/* Property Details Slideout - Shows to the right of Site Submit Sidebar */}
-        {propertySlideoutOpen && propertyData && (
-          <LayerManagerProvider>
-            <PinDetailsSlideout
-              isOpen={propertySlideoutOpen}
-              onClose={() => {
-                setPropertySlideoutOpen(false);
-                setPropertyData(null);
-                setSelectedPropertyId(null);
-              }}
-              data={propertyData}
-              type="property"
-              rightOffset={0}
-            />
-          </LayerManagerProvider>
-        )}
+        {sharedOverlays}
       </div>
 
-      {/* Toast Notification */}
-      <Toast
-        message={toast.message}
-        type={toast.type}
-        visible={toast.visible}
-      />
-
-      {/* Create Deal Prompt for New Deals */}
-      {showCreateDealPrompt && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
-            <div className="p-6">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Save Deal First</h3>
-              <p className="text-sm text-gray-600 mb-4">
-                Please save "{deal?.deal_name || 'this deal'}" before switching to the {
-                  pendingTab === 'commission' ? 'Commission' :
-                  pendingTab === 'payments' ? 'Payments' :
-                  pendingTab === 'critical-dates' ? 'Critical Dates' :
-                  pendingTab === 'activity' ? 'Activity' :
-                  'Files'
-                } tab.
-              </p>
-
-              {/* Validation Errors */}
-              {saveAttempted && dealValidationErrors.length > 0 && (
-                <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md">
-                  <div className="flex items-start">
-                    <svg className="w-5 h-5 text-red-600 mr-2 mt-0.5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                    </svg>
-                    <div className="flex-1">
-                      <h4 className="text-sm font-medium text-red-800 mb-1">Please fix the following errors:</h4>
-                      <ul className="text-sm text-red-700 list-disc list-inside space-y-0.5">
-                        {dealValidationErrors.map((error, index) => (
-                          <li key={index}>{error}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-col gap-3">
-                <button
-                  onClick={async () => {
-                    console.log('🔵 Save Deal Now button clicked');
-                    if (dealFormSaveRef.current) {
-                      console.log('✅ Calling save function...');
-                      await dealFormSaveRef.current();
-                      console.log('✅ Save function completed');
-                      // Dialog will close and navigation will happen via handleDealUpdate
-                    } else {
-                      console.log('❌ No save function found, closing dialog');
-                      // Fallback: close dialog and let user click Save button
-                      setShowCreateDealPrompt(false);
-                    }
-                  }}
-                  className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium text-sm"
-                >
-                  Save Deal Now
-                </button>
-                <button
-                  onClick={() => {
-                    setShowCreateDealPrompt(false);
-                    setPendingTab(null);
-                    setSaveAttempted(false);
-                    setDealValidationErrors([]);
-                  }}
-                  className="w-full px-4 py-2 bg-white text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 font-medium text-sm"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={showDeleteConfirm}
-        title="Delete Deal"
-        message="Are you sure you want to delete this deal? This action cannot be undone. All associated contacts, activities, and links to assignments/site submits will be removed. The original assignment and site submit records will remain."
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
-        onConfirm={confirmDelete}
-        onCancel={() => setShowDeleteConfirm(false)}
-      />
+      {sharedDialogs}
     </div>
   );
 }

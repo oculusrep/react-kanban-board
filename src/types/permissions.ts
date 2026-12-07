@@ -15,6 +15,7 @@ export interface RolePermissions {
   can_edit_deals?: boolean;
   can_delete_deals?: boolean;
   can_view_all_deals?: boolean; // vs only own deals
+  can_use_new_deal_layout?: boolean; // opt-in preview of the consolidated deal screen
 
   // Property Management
   can_create_properties?: boolean;
@@ -219,6 +220,13 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     description: 'View all deals (not just own deals)',
     category: 'deal_management',
     defaultValue: true,
+  },
+  {
+    key: 'can_use_new_deal_layout',
+    label: 'New Deal Screen (preview)',
+    description: 'Show the consolidated deal screen (summary bar, one set of tabs, no right-hand slideout). Off = the current deal screen',
+    category: 'deal_management',
+    defaultValue: false,
   },
 
   // Property Management

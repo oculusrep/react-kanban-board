@@ -26,6 +26,7 @@ export default function DealDetailsPage() {
       requestedTab={searchParams.get('tab')}
       newDealType={searchParams.get('type')}
       manageDocumentTitle
+      layout={searchParams.get('layout') === 'new' ? 'new' : searchParams.get('layout') === 'classic' ? 'classic' : 'auto'}
       onDealCreated={(id) => navigate(`/deal/${id}`, { replace: true })}
       onDealDeleted={() => navigate('/master-pipeline')}
       onDealNotFound={() => navigate('/master-pipeline')}
