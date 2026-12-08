@@ -14,6 +14,24 @@ Both cards use `useDealRentCalculator` (`src/hooks/useDealRentCalculator.ts`) on
 columns, so there is one stored copy of every input. Edits save themselves (600 ms debounce).
 The math is in `src/lib/dealRentSchedule.ts`. Tests: `npm run test:deals`.
 
+## On / off per deal
+
+The Rent Terms card has a **"Use Rent & Commission Calculator"** checkbox, **off by default**.
+Typing in the card never turns it on.
+
+- **On** = `rent_terms` set. The schedule sets `deal_value` (base-term rent) and the fee.
+- **Off** = `rent_terms` NULL. The fee is `deal_value × commission %`, the pre-calculator math.
+  Anything entered in the card is still saved: the year-1 rent, $/SF, SF and term in the deal's
+  own columns, and the calculator settings (mode, options, escalation, overrides) in
+  `rent_terms_parked`. The card and the Commission-tab schedule show a preview marked as not
+  setting the fee.
+- Turning **on** moves `rent_terms_parked` into `rent_terms`; the trigger remembers the
+  `deal_value` it replaces as `rent_terms.manual_deal_value`.
+- Turning **off** sets `rent_terms` NULL; the trigger parks the settings (overrides included) and
+  puts that `deal_value` back. On-then-off leaves deal_value, fee, GCI and every split exactly as
+  they were (tested on all deals). If commission % changed while on, off gives the old deal value
+  × the new %. Year-1 rent / $/SF re-derived while on are inputs, not money figures, and stay.
+
 ## Data: one stored copy of each input
 
 Inputs that already had a deal column use that column:
@@ -68,15 +86,18 @@ which the UI uses only as the live preview while typing. **Change both together.
 checked equal to the cent on 300 randomised cases (entry modes, options, base/option escalation,
 rent and commission overrides); the TS rounding mirrors Postgres `round(numeric, 2)`.
 
-"Stop using schedule" (Commission tab card) nulls `rent_terms`; the trigger clears
-`rent_schedule`. `deal_value` keeps its last value and the fee goes back to
-`deal_value × commission %`.
+Turning the calculator off (Rent Terms checkbox, or "Turn calculator off" on the Commission tab
+card) is described under *On / off per deal* above.
 
 Migrations: `20261208075117_deal_rent_commission_schedule` (columns; first trigger version),
-`20261208080853_deal_rent_schedule_server_side` (server-side rebuild).
+`20261208080853_deal_rent_schedule_server_side` (server-side rebuild),
+`20261208082340_deal_rent_calculator_toggle` (`rent_terms_parked`; on/off handling).
 
 Tests:
 - `npm run test:deals` — the schedule math (`tests/deals/dealRentSchedule.test.ts`).
+- `scripts/deal_rent_toggle_test.sql` — rolled back: typing while off changes nothing; on;
+  off restores every money figure exactly with overrides parked; on again restores the schedule;
+  off after a commission % change; and on-then-off across every deal, 0 differences.
 - `scripts/deal_rent_schedule_test.sql` — rolled back against the live database: calculator
   setup, **a sidebar-style Annual Lease Price change re-pricing deal_value and fee with the
   override kept** (run as an internal user), SF and $/SF edits, a service-role base-term change,

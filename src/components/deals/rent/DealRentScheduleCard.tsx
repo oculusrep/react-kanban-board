@@ -41,7 +41,13 @@ export const DealRentScheduleCard: React.FC<{
             </div>
           ) : (
             <>
-              {flatFeeOverride != null && (
+              {!calc.inUse && (
+                <div className="text-sm border border-[#A27B5C] text-[#A27B5C] rounded p-2">
+                  The calculator is off for this deal, so this schedule is a preview and doesn't set the fee
+                  (the fee is Deal Value × Commission %). Turn it on in Rent Terms on the Overview tab.
+                </div>
+              )}
+              {calc.inUse && flatFeeOverride != null && (
                 <div className="text-sm border border-[#A27B5C] text-[#A27B5C] rounded p-2">
                   A flat fee override of {fmtUsd(flatFeeOverride, 2)} is set on this deal, so the deal fee uses that instead of this gross commission.
                 </div>
@@ -123,14 +129,16 @@ export const DealRentScheduleCard: React.FC<{
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
                 <span>
                   Commission is {calc.commissionPct ?? 0}% of effective rent on base-term years; option years earn none.
-                  {hasOverrides && <> Terracotta = overridden.</>} Gross commission is this deal's fee; splits are set below.
+                  {hasOverrides && <> Terracotta = overridden.</>} {calc.inUse ? "Gross commission is this deal's fee; splits are set below." : ''}
                 </span>
                 <span className="flex gap-3">
                   {onEditInputs && <button type="button" className="text-[#4A6B94] underline" onClick={onEditInputs}>Edit rent terms</button>}
-                  <button type="button" className="text-gray-500 hover:text-red-700 underline"
-                    onClick={() => { if (confirm('Stop using the rent schedule on this deal? Deal value and fee go back to manual entry (current values are kept).')) calc.clear(); }}>
-                    Stop using schedule
-                  </button>
+                  {calc.inUse && (
+                    <button type="button" className="text-gray-500 hover:text-red-700 underline"
+                      onClick={() => { if (confirm('Turn the Rent & Commission Calculator off for this deal? The fee goes back to Deal Value × Commission % with the Deal Value from before it was turned on. Rent terms and overrides are kept for next time.')) calc.setEnabled(false); }}>
+                      Turn calculator off
+                    </button>
+                  )}
                 </span>
               </div>
             </>

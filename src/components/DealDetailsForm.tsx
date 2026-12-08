@@ -91,6 +91,7 @@ interface Deal {
   weeks_behind?: number;
   // Rent & Commission Calculator (docs/DEAL_RENT_COMMISSION_CALCULATOR.md)
   rent_terms?: unknown;
+  rent_terms_parked?: unknown;
   rent_schedule?: unknown;
   rent_schedule_gross_commission?: number | null;
   deal_asking_lease_price?: number | null;
@@ -400,6 +401,7 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
         fee: row.fee,
         calculated_fee: row.calculated_fee,
         rent_terms: row.rent_terms,
+        rent_terms_parked: row.rent_terms_parked,
         rent_schedule: row.rent_schedule,
         rent_schedule_gross_commission: row.rent_schedule_gross_commission,
         deal_asking_lease_price: row.deal_asking_lease_price,

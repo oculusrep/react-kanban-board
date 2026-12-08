@@ -14,6 +14,7 @@ import {
 export interface DealRentRow {
   id: string;
   rent_terms?: unknown;
+  rent_terms_parked?: unknown;
   rent_schedule?: unknown;
   deal_asking_lease_price?: number | null;
   deal_rent_psf?: number | null;
@@ -34,7 +35,9 @@ export function useDealRentCalculator(
     onSaved?: (row: any) => void;
   } = {},
 ) {
-  const [terms, setTerms] = useState<RentTerms>(() => normalizeRentTerms(deal.rent_terms));
+  // ON = rent_terms set (drives the fee); OFF = rent_terms NULL, settings kept in rent_terms_parked.
+  const storedTerms = (d: DealRentRow) => normalizeRentTerms(d.rent_terms ?? d.rent_terms_parked);
+  const [terms, setTerms] = useState<RentTerms>(() => storedTerms(deal));
   const [annualRent, setAnnualRent] = useState<number | null>(num(deal.deal_asking_lease_price));
   const [rentPsf, setRentPsf] = useState<number | null>(num(deal.deal_rent_psf));
   const [sqft, setSqft] = useState<number | null>(num(deal.deal_available_sqft));
@@ -50,7 +53,7 @@ export function useDealRentCalculator(
 
   // Reload when a different deal is shown.
   useEffect(() => {
-    setTerms(normalizeRentTerms(deal.rent_terms));
+    setTerms(storedTerms(deal));
     setAnnualRent(num(deal.deal_asking_lease_price));
     setRentPsf(num(deal.deal_rent_psf));
     setSqft(num(deal.deal_available_sqft));
@@ -65,37 +68,42 @@ export function useDealRentCalculator(
     [terms, annualRent, rentPsf, sqft, baseTermYears, commissionPct],
   );
 
-  const touch = useCallback(() => { setInUse(true); setDirty(true); }, []);
+  // Editing never switches the calculator on; only setEnabled does.
+  const touch = useCallback(() => { setDirty(true); }, []);
+
+  /** The columns this hook writes. Settings go to rent_terms when ON, rent_terms_parked when OFF. */
+  const payload = (on: boolean) => {
+    const y1 = yearOneRent({ terms, annualRent, rentPsf, sqft });
+    const psf = terms.entry_mode === 'psf' ? rentPsf : y1 != null && sqft ? cents(y1 / sqft) : null;
+    return {
+      ...(on ? { rent_terms: terms } : { rent_terms_parked: terms }),
+      // rent_schedule, deal_value and the fee are derived by the database trigger
+      // (migrations 20261208080853 / 20261208082340); `schedule` here is only the live preview.
+      deal_asking_lease_price: y1,
+      deal_rent_psf: psf,
+      deal_available_sqft: sqft,
+      lease_initial_term_years: baseTermYears,
+    };
+  };
+
+  const write = async (patch: Record<string, unknown>) => {
+    setSaving(true);
+    setError(null);
+    const { data, error: e } = await supabase.from('deal').update(patch).eq('id', deal.id).select().single();
+    setSaving(false);
+    if (e) { setError(e.message); return null; }
+    setDirty(false);
+    onSavedRef.current?.(data);
+    return data;
+  };
 
   // Debounced save of every calculator-owned column.
   useEffect(() => {
     if (!dirty || !deal.id) return;
-    const t = setTimeout(async () => {
-      setSaving(true);
-      setError(null);
-      const y1 = yearOneRent({ terms, annualRent, rentPsf, sqft });
-      const psf = terms.entry_mode === 'psf' ? rentPsf : y1 != null && sqft ? cents(y1 / sqft) : null;
-      const { data, error: e } = await supabase
-        .from('deal')
-        .update({
-          rent_terms: terms,
-          // rent_schedule is rebuilt by the database trigger from these columns (migration
-          // 20261208080853); `schedule` here is only the live preview.
-          deal_asking_lease_price: y1,
-          deal_rent_psf: psf,
-          deal_available_sqft: sqft,
-          lease_initial_term_years: baseTermYears,
-        })
-        .eq('id', deal.id)
-        .select()
-        .single();
-      setSaving(false);
-      if (e) { setError(e.message); return; }
-      setDirty(false);
-      onSavedRef.current?.(data);
-    }, SAVE_DELAY_MS);
+    const t = setTimeout(() => { write(payload(inUse)); }, SAVE_DELAY_MS);
     return () => clearTimeout(t);
-  }, [dirty, terms, annualRent, rentPsf, sqft, baseTermYears, deal.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, terms, annualRent, rentPsf, sqft, baseTermYears, deal.id, inUse]);
 
   const update = <T,>(setter: (v: T) => void) => (v: T) => { setter(v); touch(); };
   const patchTerms = useCallback((p: Partial<RentTerms>) => { setTerms((t) => ({ ...t, ...p })); touch(); }, [touch]);
@@ -110,15 +118,19 @@ export function useDealRentCalculator(
     touch();
   }, [touch]);
 
-  /** Stop using the calculator on this deal: deal_value / fee go back to manual. */
-  const clear = useCallback(async () => {
-    const { data, error: e } = await supabase
-      .from('deal').update({ rent_terms: null, rent_schedule: null }).eq('id', deal.id).select().single();
-    if (e) { setError(e.message); return; }
-    setInUse(false);
-    setDirty(false);
-    onSavedRef.current?.(data);
-  }, [deal.id]);
+  /**
+   * Turn the calculator on or off for this deal. ON: the settings (and any pending edits) become
+   * rent_terms and the schedule drives deal_value and the fee. OFF: rent_terms NULL; the trigger
+   * parks the settings in rent_terms_parked and restores the deal_value from before it was
+   * turned on, so the fee is deal_value x commission % exactly as before.
+   */
+  const setEnabled = async (on: boolean) => {
+    setDirty(false); // this write carries any pending edits
+    const row: any = await write(on ? { ...payload(true), rent_terms_parked: null } : { rent_terms: null });
+    if (!row) return;
+    setInUse(row.rent_terms != null);
+    setTerms(storedTerms(row));
+  };
 
   return {
     terms, annualRent, rentPsf, sqft, baseTermYears, commissionPct, schedule,
@@ -131,7 +143,7 @@ export function useDealRentCalculator(
     patchTerms,
     setRentOverride: (year: number, v: number | null) => setOverride('rent_overrides', year, v),
     setCommissionOverride: (year: number, v: number | null) => setOverride('commission_overrides', year, v),
-    clear,
+    setEnabled,
   };
 }
 

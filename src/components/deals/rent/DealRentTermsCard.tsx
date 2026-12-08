@@ -67,13 +67,26 @@ export const DealRentTermsCard: React.FC<{
 
   return (
     <div className="space-y-4">
+      <label className="flex items-start gap-2 rounded border border-[#8FA9C8] bg-[#F8FAFC] p-2 cursor-pointer">
+        <input type="checkbox" className="mt-0.5" checked={calc.inUse}
+          onChange={(e) => calc.setEnabled(e.target.checked)} />
+        <span className="text-sm">
+          <span className="font-medium text-[#002147]">Use Rent &amp; Commission Calculator</span>
+          <span className="block text-xs text-gray-600">
+            {calc.inUse
+              ? 'On: the rent schedule sets Deal Value (base-term rent) and the fee (gross commission).'
+              : 'Off: the fee is Deal Value × Commission %. What you enter here is saved and used when you turn it on.'}
+          </span>
+        </span>
+      </label>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Toggle
           value={t.entry_mode}
           options={[{ value: 'annual', label: 'Annual Rent' }, { value: 'psf', label: 'Rent per SF' }]}
           onChange={(v) => calc.patchTerms({ entry_mode: v as 'annual' | 'psf' })}
         />
-        <span className="text-xs text-gray-500">{calc.error ? '' : calc.saving ? 'Saving…' : calc.inUse ? 'Saved' : ''}</span>
+        <span className="text-xs text-gray-500">{calc.error ? '' : calc.saving ? 'Saving…' : ''}</span>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -142,7 +155,12 @@ export const DealRentTermsCard: React.FC<{
       )}
 
       <div className="border-t border-gray-100 pt-3 flex flex-wrap items-center justify-between gap-2">
-        {missing ? <span className="text-sm text-gray-500">{missing}</span> : <RentSummaryLine calc={calc} />}
+        {missing ? <span className="text-sm text-gray-500">{missing}</span> : (
+          <div>
+            {!calc.inUse && <div className="text-[11px] uppercase tracking-wide text-[#A27B5C]">Preview — not used for the fee</div>}
+            <RentSummaryLine calc={calc} />
+          </div>
+        )}
         {onOpenSchedule && calc.schedule && (
           <button type="button" onClick={onOpenSchedule} className="text-sm text-[#4A6B94] underline">
             Year-by-year schedule
