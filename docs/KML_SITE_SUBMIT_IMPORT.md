@@ -35,3 +35,8 @@ matching `submit_stage` to the `STAGE` map in `build.py`.
 ## Log
 - 2026-12-08 — *Speedway Sites I-75 North*: 49 properties + 49 site submits (Pursuing Ownership 34,
   Not Available 7, Ready to Submit 6, Pre-Submittal 1, For Sale→Mike to Review 1). No duplicates found.
+- 2026-12-08 — *Potential 7-Eleven GA Sites*: 13 properties + 13 site submits, all **Pre-Submittal** (per Mike).
+  This file had free-text descriptions instead of ExtendedData fields, so owner (→ `landlord`), address, city,
+  parcel, acres and asking price were extracted by hand (`build_freetext_example.py`); zoning and the full
+  description go in `property_notes`. The "Point 7 Outline" polygon was skipped (it outlines Point 7).
+  Point 12 sits 36 m from existing property "PE Pad next to Coffee" (0.95 ac) but was kept separate (1.89 ac).
