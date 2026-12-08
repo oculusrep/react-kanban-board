@@ -14,6 +14,7 @@ import { supabase } from '../../lib/supabaseClient';
 import { useOverlayStack } from '../../hooks/useOverlayStack';
 import SiteSubmitDataTab from './SiteSubmitDataTab';
 import DealDataTab from './DealDataTab';
+import DemographicsSection from './DemographicsSection';
 import SiteSubmitContactsTab from './SiteSubmitContactsTab';
 import SiteSubmitCreateForm from './SiteSubmitCreateForm';
 import PortalChatTab from '../portal/PortalChatTab';
@@ -225,6 +226,14 @@ interface SiteSubmitSidebarProps {
   initialTab?: TabType;
   // Portal client opted in (contact.portal_can_upload_deal_files) to upload into the deal folder
   portalDealUpload?: boolean;
+  // Embedded mode: render one tab's content inline (no fixed slideout shell, no
+  // header, no tab strip) so a host screen can place it in its own layout. Used
+  // by the new deal screen (DealWorkspace). Caller passes isOpen and initialTab.
+  embedded?: boolean;
+  // Embedded DATA tab only: which half to show. 'terms' = deal economics +
+  // original site submit values; 'site' = packages, demographics, market
+  // research, site story. Omit for everything (same as the slideout).
+  embeddedSection?: 'terms' | 'site';
 }
 
 // Broadcast when a sidebar edits a site submit, so other open instances stay in sync.
@@ -259,8 +268,12 @@ export default function SiteSubmitSidebar({
   initialData,
   initialTab,
   portalDealUpload = false,
+  embedded = false,
+  embeddedSection,
 }: SiteSubmitSidebarProps) {
-  const { zIndex, bringToFront } = useOverlayStack(isOpen);
+  const { zIndex, bringToFront } = useOverlayStack(isOpen && !embedded);
+  const showTerms = !embedded || embeddedSection !== 'site';
+  const showSite = !embedded || embeddedSection !== 'terms';
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -1123,11 +1136,13 @@ export default function SiteSubmitSidebar({
 
   return (
     <div
-      onMouseDown={bringToFront}
-      className={`fixed bg-white shadow-2xl transform transition-transform duration-300 ease-in-out flex flex-col ${
-        isOpen ? 'translate-x-0' : 'translate-x-full'
-      }`}
-      style={{
+      onMouseDown={embedded ? undefined : bringToFront}
+      className={embedded
+        ? 'relative bg-white flex flex-col'
+        : `fixed bg-white shadow-2xl transform transition-transform duration-300 ease-in-out flex flex-col ${
+            isOpen ? 'translate-x-0' : 'translate-x-full'
+          }`}
+      style={embedded ? undefined : {
         zIndex,
         width: '500px',
         maxWidth: '90vw',
@@ -1152,6 +1167,7 @@ export default function SiteSubmitSidebar({
       )}
 
       {/* Header - green when deal exists, navy otherwise */}
+      {!embedded && (<>
       <div
         className="flex-shrink-0 px-4 py-3 border-b border-gray-200"
         style={{ backgroundColor: siteSubmit?.deal_id ? '#16a34a' : '#011742' }}
@@ -1596,6 +1612,7 @@ export default function SiteSubmitSidebar({
           ))}
         </div>
       </div>
+      </>)}
 
       {/* Tab Content */}
       <div className="flex-1 min-h-0 flex flex-col">
@@ -1648,13 +1665,24 @@ export default function SiteSubmitSidebar({
                 {siteSubmit.deal_id ? (
                   <>
                     {/* Slide package first on Starbucks deals (collapsible); renders nothing off-family */}
-                    {(context === 'map' || context === 'deal') && <PackagePanel dealId={siteSubmit.deal_id} collapsible />}
-                    <DealDataTab
-                      siteSubmit={siteSubmit}
-                      dealId={siteSubmit.deal_id}
-                      isEditable={isEditable}
-                      onUpdate={handleUpdate}
-                    />
+                    {showSite && (context === 'map' || context === 'deal') && <PackagePanel dealId={siteSubmit.deal_id} collapsible />}
+                    {showTerms ? (
+                      <DealDataTab
+                        siteSubmit={siteSubmit}
+                        dealId={siteSubmit.deal_id}
+                        isEditable={isEditable}
+                        onUpdate={handleUpdate}
+                        showDemographics={showSite}
+                      />
+                    ) : (
+                      <div className="p-4">
+                        <DemographicsSection
+                          siteSubmit={siteSubmit}
+                          isEditable={isEditable}
+                          onUpdate={handleUpdate}
+                        />
+                      </div>
+                    )}
                   </>
                 ) : (
                   <SiteSubmitDataTab
@@ -1664,7 +1692,7 @@ export default function SiteSubmitSidebar({
                   />
                 )}
                 {/* Market research runs — shown with can_view_market_research (or run/approve). */}
-                {canViewResearch && (
+                {showSite && canViewResearch && (
                   <div className="px-4 pb-4 pt-2 border-t mt-4" style={{ borderColor: '#8FA9C8' }}>
                     <button
                       type="button"
@@ -1759,7 +1787,7 @@ export default function SiteSubmitSidebar({
                 {/* Site story — the in-app research thread (archetype call +
                     executive summary). Deliberately a section in the DATA tab,
                     not a sixth tab: the strip is full at 500px. */}
-                {canViewSiteStory && (
+                {showSite && canViewSiteStory && (
                   <div className="px-4 pb-4 pt-2 border-t mt-4" style={{ borderColor: '#8FA9C8' }}>
                     <button
                       type="button"
