@@ -24,7 +24,7 @@ for i,x in enumerate(s):
   if x['Contacts']: notes.append('Owner/Contact: '+x['Contacts'])
   if x['Notes']: notes.append('Notes: '+x['Notes'].replace('\n','; '))
   if x['Status']=='For Sale': notes.append('KML status: For Sale')
-  notes.append(f"Imported from KML '{x.get("doc","")}' (last updated {x['Last Updated']})")
+  notes.append(f"Imported from KML '{x.get('doc','')}' (last updated {x['Last Updated']})")
   st=x['State'].upper() or None
   rows.append(f"({i},{q(x['name'])},{q(x['Address'])},{q(x['City'])},{q(st)},{q(x['Zip'])},{q(x['Trade Area'])},{q(parcel)},{a if a is not None else 'null'},{p if p is not None else 'null'},{q(x['Marketing Materials'])},{q(chr(10).join(notes))},{x['lat']},{x['lng']},'{STAGE[x['Status']]}'::uuid)")
 print(open(sys.argv[2]).read().replace('__VALUES__',',\n'.join(rows)))
