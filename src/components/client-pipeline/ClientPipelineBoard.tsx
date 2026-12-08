@@ -89,12 +89,66 @@ export default function ClientPipelineBoard({
 }: ClientPipelineBoardProps) {
   const isPurchase = columnLayout === 'purchase';
   const { user } = useAuth();
+  // Bumped after synopsis generation so the table refetches.
+  const [localRefresh, setLocalRefresh] = useState(0);
   const { siteSubmits, stages, loading, error, applyStatusChange } = useClientPipelineData({
     clientIds,
     visibleStageNames,
-    refreshTrigger,
+    refreshTrigger: (refreshTrigger ?? 0) + localRefresh,
     realEstateManagerId,
   });
+
+  // Portal synopsis (purchase layout). Broker edits win locally until the next refetch.
+  const [synopsisEdits, setSynopsisEdits] = useState<Map<string, string | null>>(new Map());
+  const [editingSynopsisId, setEditingSynopsisId] = useState<string | null>(null);
+  const [synopsisDraft, setSynopsisDraft] = useState('');
+  const [synopsisBusy, setSynopsisBusy] = useState(false);
+  const [synopsisMessage, setSynopsisMessage] = useState<string | null>(null);
+  const synopsisOf = (ss: PipelineSiteSubmit) =>
+    synopsisEdits.has(ss.id) ? synopsisEdits.get(ss.id)! : ss.portal_synopsis;
+
+  const saveSynopsis = async (ss: PipelineSiteSubmit) => {
+    const next = synopsisDraft.trim() || null;
+    setEditingSynopsisId(null);
+    if (next === (synopsisOf(ss) ?? null)) return;
+    const prev = synopsisOf(ss);
+    setSynopsisEdits((m) => new Map(m).set(ss.id, next));
+    const { error: saveError } = await supabase
+      .from('site_submit')
+      .update({
+        portal_synopsis: next,
+        portal_synopsis_source: next ? 'manual' : null,
+        portal_synopsis_updated_at: new Date().toISOString(),
+      })
+      .eq('id', ss.id);
+    if (saveError) {
+      setSynopsisEdits((m) => new Map(m).set(ss.id, prev));
+      setSynopsisMessage(`Couldn't save synopsis: ${saveError.message}`);
+    }
+  };
+
+  const generateSynopses = async () => {
+    if (clientIds.length !== 1) return;
+    setSynopsisBusy(true);
+    setSynopsisMessage(null);
+    try {
+      const { data, error: fnError } = await supabase.functions.invoke('portal-synopsis', {
+        body: { client_id: clientIds[0] },
+      });
+      if (fnError) throw fnError;
+      const errs = data?.errors?.length ?? 0;
+      setSynopsisMessage(
+        `Synopses: ${data?.written ?? 0} written, ${data?.skipped_manual ?? 0} kept (edited by hand)` +
+          (errs ? `, ${errs} failed` : '')
+      );
+      setSynopsisEdits(new Map());
+      setLocalRefresh((n) => n + 1);
+    } catch (e: any) {
+      setSynopsisMessage(`Couldn't generate synopses: ${e?.message ?? 'unknown error'}`);
+    } finally {
+      setSynopsisBusy(false);
+    }
+  };
 
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [initialStageApplied, setInitialStageApplied] = useState(false);
@@ -651,6 +705,23 @@ export default function ClientPipelineBoard({
 
           <div className="flex-1" />
 
+          {isPurchase && isEditable && clientIds.length === 1 && (
+            <div className="flex items-center gap-2">
+              {synopsisMessage && (
+                <span className="text-xs" style={{ color: '#4A6B94' }}>{synopsisMessage}</span>
+              )}
+              <button
+                onClick={generateSynopses}
+                disabled={synopsisBusy}
+                title="AI-write the Synopsis column from client-visible chat and open tasks. Synopses you edited by hand are kept."
+                className="px-3 py-2 text-sm font-medium rounded-md whitespace-nowrap border disabled:opacity-60"
+                style={{ borderColor: '#8FA9C8', color: '#002147', backgroundColor: '#FFFFFF' }}
+              >
+                {synopsisBusy ? 'Writing synopses…' : 'Regenerate Synopses'}
+              </button>
+            </div>
+          )}
+
           {showRem && (
             <div className="flex items-center gap-2">
               {remError && <span className="text-xs" style={{ color: '#A27B5C' }}>{remError}</span>}
@@ -756,7 +827,7 @@ export default function ClientPipelineBoard({
                   </>
                 )}
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Notes
+                  {isPurchase ? 'Synopsis' : 'Notes'}
                 </th>
                 <SortHeader column="status" label="Status" />
                 {showRem && (
@@ -852,11 +923,50 @@ export default function ClientPipelineBoard({
                     </td>
                     </>
                     )}
+                    {isPurchase ? (
+                      <td
+                        className="px-4 py-3 min-w-[280px] max-w-md"
+                        onClick={(e) => {
+                          if (!isEditable) return;
+                          e.stopPropagation();
+                          if (editingSynopsisId !== ss.id) {
+                            setEditingSynopsisId(ss.id);
+                            setSynopsisDraft(synopsisOf(ss) ?? '');
+                          }
+                        }}
+                        title={isEditable ? 'Click to edit (visible to the client)' : undefined}
+                      >
+                        {editingSynopsisId === ss.id ? (
+                          <textarea
+                            autoFocus
+                            value={synopsisDraft}
+                            onChange={(e) => setSynopsisDraft(e.target.value)}
+                            onBlur={() => saveSynopsis(ss)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                saveSynopsis(ss);
+                              } else if (e.key === 'Escape') {
+                                setEditingSynopsisId(null);
+                              }
+                            }}
+                            rows={3}
+                            className="w-full text-sm border rounded px-2 py-1"
+                            style={{ borderColor: '#8FA9C8', color: '#002147' }}
+                          />
+                        ) : (
+                          <div className="text-sm text-gray-600 line-clamp-2" title={synopsisOf(ss) || ''}>
+                            {synopsisOf(ss) || '-'}
+                          </div>
+                        )}
+                      </td>
+                    ) : (
                     <td className="px-4 py-3 max-w-xs">
                       <div className="text-sm text-gray-600 truncate" title={ss.notes || ''}>
                         {ss.notes || '-'}
                       </div>
                     </td>
+                    )}
                     <td className="px-4 py-3 whitespace-nowrap">
                       <StatusBadgeDropdown
                         currentStageId={ss.submit_stage_id}
