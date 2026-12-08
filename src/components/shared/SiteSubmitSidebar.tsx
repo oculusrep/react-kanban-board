@@ -27,7 +27,7 @@ import { useSiteSubmitEmail } from '../../hooks/useSiteSubmitEmail';
 import EmailComposerModal from '../EmailComposerModal';
 import ConvertSiteSubmitToDealModal from '../ConvertSiteSubmitToDealModal';
 import DigestComposeModal from '../portal/DigestComposeModal';
-import { CLIENT_VISIBLE_STAGES } from '../client-pipeline/pipelineConfig';
+import { CLIENT_VISIBLE_STAGES, clientSeesAllStages, isStageClientVisible } from '../client-pipeline/pipelineConfig';
 import { getDropboxPropertySyncService } from '../../services/dropboxPropertySync';
 import OpenTasksPanel from '../tasks/OpenTasksPanel';
 import StartResearchModal from './StartResearchModal';
@@ -415,6 +415,7 @@ export default function SiteSubmitSidebar({
 
   // Determine current view from URL (for portal context)
   const isMapView = location.pathname.includes('/map');
+  const siteSubmitClientId = siteSubmit?.client_id ?? null;
 
   // Fetch stages for the dropdown
   useEffect(() => {
@@ -424,7 +425,7 @@ export default function SiteSubmitSidebar({
         .select('id, name');
 
       // Client view in portal: filter to only visible stages
-      if (context === 'portal' && !isEditable) {
+      if (context === 'portal' && !isEditable && !clientSeesAllStages([siteSubmitClientId])) {
         query = query.in('name', CLIENT_VISIBLE_STAGES);
       }
 
@@ -436,7 +437,7 @@ export default function SiteSubmitSidebar({
     }
 
     fetchStages();
-  }, [context, isEditable]);
+  }, [context, isEditable, siteSubmitClientId]);
 
   // Stable reference for accessibleClients IDs (to avoid infinite re-fetching)
   const accessibleClientIds = accessibleClients.map(c => c.id).join(',');
@@ -1190,7 +1191,7 @@ export default function SiteSubmitSidebar({
             {/* Notify Client button (bell) - sends portal digest; submit-context only */}
             {isEditable && siteSubmit && !isDealDirectMode && (() => {
               const currentStageName: string | null = siteSubmit.submit_stage?.name || null;
-              const isClientVisibleStage = currentStageName ? CLIENT_VISIBLE_STAGES.includes(currentStageName) : false;
+              const isClientVisibleStage = isStageClientVisible(currentStageName, siteSubmit.client_id);
               const disabledReason = !siteSubmit.client_id
                 ? 'A client must be assigned to notify the portal'
                 : !isClientVisibleStage

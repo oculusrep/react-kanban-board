@@ -10,6 +10,7 @@ import {
   SIGNED_STAGE_NAMES,
   STAGE_DISPLAY_NAMES,
   STAGE_TAB_ORDER,
+  PipelineColumnLayout,
 } from './pipelineConfig';
 import SiteSubmitSidebar from '../shared/SiteSubmitSidebar';
 import {
@@ -61,6 +62,8 @@ export interface ClientPipelineBoardProps {
   initialSidebarTab?: 'data' | 'chat' | 'files' | 'contacts';
   /** Portal REM filter: a contact id, REM_UNASSIGNED, or null = all. */
   realEstateManagerId?: string | null;
+  /** 'purchase' swaps the lease columns for Acres + Asking Purchase Price. Defaults to 'lease'. */
+  columnLayout?: PipelineColumnLayout;
 }
 
 export default function ClientPipelineBoard({
@@ -82,7 +85,9 @@ export default function ClientPipelineBoard({
   siteSubmitSidebarRightOffset = 0,
   initialSidebarTab,
   realEstateManagerId = null,
+  columnLayout = 'lease',
 }: ClientPipelineBoardProps) {
+  const isPurchase = columnLayout === 'purchase';
   const { user } = useAuth();
   const { siteSubmits, stages, loading, error, applyStatusChange } = useClientPipelineData({
     clientIds,
@@ -333,6 +338,11 @@ export default function ClientPipelineBoard({
     return ss.property?.all_in_rent ?? null;
   };
 
+  // Site submit's own value first; property value as fallback for older rows.
+  const getAcres = (ss: PipelineSiteSubmit) => ss.acres ?? ss.property?.acres ?? null;
+  const getPurchasePrice = (ss: PipelineSiteSubmit) =>
+    ss.asking_purchase_price ?? ss.property?.asking_purchase_price ?? null;
+
   const sortedSubmits = [...filteredSubmits].sort((a, b) => {
     let aVal: any = '';
     let bVal: any = '';
@@ -369,6 +379,14 @@ export default function ClientPipelineBoard({
         aVal = a.ti || 0;
         bVal = b.ti || 0;
         break;
+      case 'acres':
+        aVal = getAcres(a) || 0;
+        bVal = getAcres(b) || 0;
+        break;
+      case 'asking_purchase_price':
+        aVal = getPurchasePrice(a) || 0;
+        bVal = getPurchasePrice(b) || 0;
+        break;
       case 'status':
         aVal = a.submit_stage?.name || '';
         bVal = b.submit_stage?.name || '';
@@ -401,6 +419,16 @@ export default function ClientPipelineBoard({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
+  };
+
+  const formatWholeCurrency = (value: number | null) => {
+    if (value === null || value === undefined) return '-';
+    return value.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  };
+
+  const formatAcres = (value: number | null) => {
+    if (value === null || value === undefined) return '-';
+    return `${Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })} ac`;
   };
 
   const formatNumber = (value: number | null) => {
@@ -712,12 +740,21 @@ export default function ClientPipelineBoard({
               <tr>
                 <SortHeader column="property_name" label="Property Name" />
                 <SortHeader column="address" label="Address" />
-                <SortHeader column="available_sqft" label="Avail. Sqft" />
-                <SortHeader column="rent_psf" label="Rent PSF" />
-                <SortHeader column="nnn_psf" label="NNN PSF" />
-                <SortHeader column="all_in_rent" label="All-in Rent" />
-                <SortHeader column="year_1_rent" label="Year 1 Rent" />
-                <SortHeader column="ti" label="TI" />
+                {isPurchase ? (
+                  <>
+                    <SortHeader column="acres" label="Acres" />
+                    <SortHeader column="asking_purchase_price" label="Asking Purchase Price" />
+                  </>
+                ) : (
+                  <>
+                    <SortHeader column="available_sqft" label="Avail. Sqft" />
+                    <SortHeader column="rent_psf" label="Rent PSF" />
+                    <SortHeader column="nnn_psf" label="NNN PSF" />
+                    <SortHeader column="all_in_rent" label="All-in Rent" />
+                    <SortHeader column="year_1_rent" label="Year 1 Rent" />
+                    <SortHeader column="ti" label="TI" />
+                  </>
+                )}
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Notes
                 </th>
@@ -784,6 +821,17 @@ export default function ClientPipelineBoard({
                         </div>
                       )}
                     </td>
+                    {isPurchase ? (
+                      <>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
+                          {formatAcres(getAcres(ss))}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm" style={{ color: '#4A6B94' }}>
+                          {formatWholeCurrency(getPurchasePrice(ss))}
+                        </td>
+                      </>
+                    ) : (
+                    <>
                     <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
                       {formatNumber(getSqft(ss))}
                     </td>
@@ -802,6 +850,8 @@ export default function ClientPipelineBoard({
                     <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
                       {formatCurrency(ss.ti)}
                     </td>
+                    </>
+                    )}
                     <td className="px-4 py-3 max-w-xs">
                       <div className="text-sm text-gray-600 truncate" title={ss.notes || ''}>
                         {ss.notes || '-'}

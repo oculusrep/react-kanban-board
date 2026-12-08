@@ -22,7 +22,7 @@ import RecordMetadata from '../components/RecordMetadata';
 import ConvertSiteSubmitToDealModal from '../components/ConvertSiteSubmitToDealModal';
 import DigestComposeModal from '../components/portal/DigestComposeModal';
 import { Bell } from 'lucide-react';
-import { CLIENT_VISIBLE_STAGES } from '../components/client-pipeline/pipelineConfig';
+import { isStageClientVisible } from '../components/client-pipeline/pipelineConfig';
 import QuickAddTaskButton from '../components/tasks/QuickAddTaskButton';
 import AddToTourButton from '../components/tours/AddToTourButton';
 import OpenTasksPanel from '../components/tasks/OpenTasksPanel';
@@ -672,7 +672,7 @@ const SiteSubmitDetailsPage: React.FC = () => {
                     </button>
                     {(() => {
                       const currentStageName = submitStages.find((s) => s.id === formData.submit_stage_id)?.name || null;
-                      const isClientVisibleStage = currentStageName ? CLIENT_VISIBLE_STAGES.includes(currentStageName) : false;
+                      const isClientVisibleStage = isStageClientVisible(currentStageName, formData.client_id);
                       const disabledReason = !formData.client_id
                         ? 'Assign a client to send portal updates'
                         : !isClientVisibleStage

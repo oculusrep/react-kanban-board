@@ -3,7 +3,7 @@ import { Navigate, useSearchParams } from 'react-router-dom';
 import { usePortal } from '../../contexts/PortalContext';
 import { usePortalActivityTracker } from '../../hooks/usePortalActivityTracker';
 import ClientPipelineBoard from '../../components/client-pipeline/ClientPipelineBoard';
-import { CLIENT_VISIBLE_STAGES } from '../../components/client-pipeline/pipelineConfig';
+import { CLIENT_VISIBLE_STAGES, clientSeesAllStages, pipelineLayoutFor } from '../../components/client-pipeline/pipelineConfig';
 
 /**
  * PortalPipelinePage - Pipeline table view for the client portal.
@@ -33,7 +33,8 @@ export default function PortalPipelinePage() {
     return accessibleClients.map((c) => c.id);
   }, [selectedClientId, accessibleClients]);
 
-  const visibleStageNames = showBrokerFeatures ? undefined : CLIENT_VISIBLE_STAGES;
+  const showAllStages = showBrokerFeatures || clientSeesAllStages(clientIds);
+  const visibleStageNames = showAllStages ? undefined : CLIENT_VISIBLE_STAGES;
 
   // URL param sync: selected site submit
   const [selectedSiteSubmitId, setSelectedSiteSubmitId] = useState<string | null>(
@@ -102,7 +103,7 @@ export default function PortalPipelinePage() {
       clientIds={clientIds}
       visibleStageNames={visibleStageNames}
       isEditable={showBrokerFeatures}
-      showOtherStagesDropdown={showBrokerFeatures}
+      showOtherStagesDropdown={showAllStages}
       showCopyForReviewButton={showBrokerFeatures}
       sidebarContext="portal"
       accessibleClients={accessibleClients}
@@ -114,6 +115,7 @@ export default function PortalPipelinePage() {
       initialSidebarTab={initialSidebarTab}
       onCopyForReviewLink={handleCopyForReviewLink}
       realEstateManagerId={remFilterValue}
+      columnLayout={pipelineLayoutFor(clientIds)}
     />
   );
 }

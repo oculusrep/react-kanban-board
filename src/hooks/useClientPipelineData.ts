@@ -11,6 +11,9 @@ export interface PipelineSiteSubmit {
   delivery_timeframe: string | null;
   ti: number | null;
   year_1_rent: number | null;
+  /** Site submit's own snapshot (see docs/SITE_SUBMIT_DEAL_DATA_OWNERSHIP.md). */
+  acres: number | null;
+  asking_purchase_price: number | null;
   competitor_data: string | null;
   property_unit_id: string | null;
   real_estate_manager_id: string | null;
@@ -156,6 +159,8 @@ export function useClientPipelineData({
             delivery_timeframe,
             ti,
             year_1_rent,
+            acres,
+            asking_purchase_price,
             competitor_data,
             property_unit_id,
             real_estate_manager_id,
