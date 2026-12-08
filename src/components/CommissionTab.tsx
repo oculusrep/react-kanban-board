@@ -5,6 +5,9 @@ import CommissionDetailsSection from './CommissionDetailsSection';
 import CommissionSplitSection from './CommissionSplitSection';
 import { isBorDeal } from '../lib/bor';
 import { useCommissionCalculations } from '../hooks/useCommissionCalculations';
+import { useDealRentCalculator } from '../hooks/useDealRentCalculator';
+import DealRentScheduleCard from './deals/rent/DealRentScheduleCard';
+import { grossCommissionFromSchedule } from '../lib/dealRentSchedule';
 
 interface CommissionTabProps {
   dealId: string;
@@ -51,6 +54,14 @@ const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
 const CommissionTab: React.FC<CommissionTabProps> = ({ dealId, deal: propDeal, onDealUpdate, onSwitchToPayments }) => {
   const [deal, setDeal] = useState<Deal | null>(propDeal);
+  // Rent & Commission Schedule (inputs are edited on the Overview tab). Its gross commission
+  // is the deal fee via the database trigger; splits below stay as they are.
+  const rentCalc = useDealRentCalculator((deal ?? propDeal) as any, {
+    onSaved: (row: any) => {
+      setDeal((prev) => (prev ? { ...prev, ...row } : row));
+      onDealUpdate(row);
+    },
+  });
   const [commissionSplits, setCommissionSplits] = useState<CommissionSplit[]>([]);
   const [brokers, setBrokers] = useState<Broker[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
@@ -215,7 +226,10 @@ const CommissionTab: React.FC<CommissionTabProps> = ({ dealId, deal: propDeal, o
     const referralFeePercent = dealData.referral_fee_percent || 0;
     
     // Calculate Fee (same logic as DealDetailsForm)
-    const calculatedFee = dealData.flat_fee_override ?? (dealValue * (commissionPercent / 100));
+    // With a rent schedule, the fee is its gross commission at this commission % (as the trigger computes it).
+    const calculatedFee = dealData.flat_fee_override
+      ?? grossCommissionFromSchedule(dealData.rent_schedule, commissionPercent)
+      ?? (dealValue * (commissionPercent / 100));
     
     // Calculate Referral Fee USD - this should be from the total fee
     const referralFeeUsd = calculatedFee * (referralFeePercent / 100);
@@ -385,6 +399,8 @@ const CommissionTab: React.FC<CommissionTabProps> = ({ dealId, deal: propDeal, o
 
   return (
     <div className="space-y-4">
+      <DealRentScheduleCard calc={rentCalc} flatFeeOverride={deal.flat_fee_override ?? null} />
+
       {/* Deal-Level Commission Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
