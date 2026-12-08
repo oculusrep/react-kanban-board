@@ -6,6 +6,7 @@ import {
   Draggable,
 } from "@hello-pangea/dnd";
 import { Link } from "react-router-dom";
+import { useObjectWindows } from "./windows/ObjectWindowProvider";
 import useKanbanData from "../hooks/useKanbanData";
 import { supabase } from "../lib/supabaseClient";
 import { DealCard } from "../lib/types"; // Import from central types
@@ -28,6 +29,14 @@ import { ClientSearchResult } from "../hooks/useClientSearch";
 
 export default function KanbanBoard() {
   const { columns, cards, loading, refresh } = useKanbanData();
+  const { windowsEnabled, openObject } = useObjectWindows();
+  // Opt-in users: a plain click opens the deal in a window over the board.
+  // Cmd/Ctrl/Shift/middle-click keep the normal link (new tab, full page).
+  const openDealWindow = (e: React.MouseEvent, dealId: string, dealName?: string | null) => {
+    if (!windowsEnabled || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    openObject({ type: 'deal', id: dealId, title: dealName || 'Deal' });
+  };
   const [localCards, setLocalCards] = useState<DealCard[]>([]);
   const [selectedClient, setSelectedClient] = useState<ClientSearchResult | null>(null);
   const selectedClientId = selectedClient?.id ?? '';
@@ -739,7 +748,7 @@ export default function KanbanBoard() {
                                       <Link
                                         to={`/deal/${card.id}`}
                                         className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                                        onClick={() => setOpenDropdownId(null)}
+                                        onClick={(e) => { setOpenDropdownId(null); openDealWindow(e, card.id, card.deal_name); }}
                                       >
                                         Edit
                                       </Link>
@@ -783,6 +792,7 @@ export default function KanbanBoard() {
                               <div className={`font-semibold pr-6 ${card.synopsis_alert_level ? 'pl-4' : ''}`}>
                                 <Link
                                   to={`/deal/${card.id}`}
+                                  onClick={(e) => openDealWindow(e, card.id, card.deal_name)}
                                   className="hover:underline"
                                   style={{ color: '#002147', fontWeight: 600 }}
                                 >

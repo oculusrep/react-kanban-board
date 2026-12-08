@@ -91,7 +91,9 @@ interface Props {
   onViewSiteSubmitDetails: (siteSubmitId: string) => void;
   onSaveRequest: (saveHandler: () => Promise<void>) => void;
   onValidationChange: (errors: Record<string, string>) => void;
-  onSwitchToClassic: () => void;
+  onSwitchToClassic?: () => void;
+  /** Mounted in a floating window: size to the container, not the viewport. */
+  inWindow?: boolean;
   overlays: ReactNode;
   dialogs: ReactNode;
 }
@@ -133,6 +135,7 @@ export default function DealWorkspaceNewLayout({
   onSaveRequest,
   onValidationChange,
   onSwitchToClassic,
+  inWindow = false,
   overlays,
   dialogs,
 }: Props) {
@@ -287,7 +290,7 @@ export default function DealWorkspaceNewLayout({
   };
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ backgroundColor: '#F8FAFC' }}>
+    <div className={`${inWindow ? 'min-h-full' : 'min-h-screen'} flex flex-col`} style={{ backgroundColor: '#F8FAFC' }}>
       <DealHeaderBar deal={deal} onDelete={onDelete} onRefresh={onRefresh} showExtendedSummary />
 
       <div className="flex-1 overflow-y-auto">
@@ -320,14 +323,14 @@ export default function DealWorkspaceNewLayout({
                 );
               })}
             </nav>
-            <button
+            {onSwitchToClassic && <button
               onClick={onSwitchToClassic}
               className="text-xs mb-2 hover:underline"
               style={{ color: '#4A6B94' }}
               title="Go back to the current deal screen"
             >
               Classic screen
-            </button>
+            </button>}
           </div>
 
           {renderTab()}
