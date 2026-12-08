@@ -51,6 +51,10 @@ export interface DealWorkspaceProps {
   onDealNotFound?: () => void;
   /** 'auto' (default) = new screen if the user has can_use_new_deal_layout, else classic. */
   layout?: 'auto' | 'classic' | 'new';
+  /** 'window' = mounted in a floating deal window (sizes to its container). */
+  container?: 'page' | 'window';
+  /** Fires with the deal name whenever it loads or changes (window title). */
+  onDealLoaded?: (dealName: string | null) => void;
 }
 
 export function DealWorkspace({
@@ -62,6 +66,8 @@ export function DealWorkspace({
   onDealDeleted,
   onDealNotFound,
   layout = 'auto',
+  container = 'page',
+  onDealLoaded,
 }: DealWorkspaceProps) {
   const [deal, setDeal] = useState<any>(null);
   const [activeTab, setActiveTab] = useState('overview');
@@ -109,6 +115,10 @@ export function DealWorkspace({
       setActiveTab(requestedTab);
     }
   }, [requestedTab]);
+
+  useEffect(() => {
+    if (deal && !isNewDeal) onDealLoaded?.(deal.deal_name ?? null);
+  }, [deal?.deal_name, isNewDeal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refreshDeal = async () => {
     if (!actualDealId || actualDealId === 'new') return;
@@ -660,7 +670,8 @@ export function DealWorkspace({
           setDealValidationErrors(errorMessages);
           if (errorMessages.length > 0) setSaveAttempted(true);
         }}
-        onSwitchToClassic={() => setLayoutOverride('classic')}
+        onSwitchToClassic={container === 'window' ? undefined : () => setLayoutOverride('classic')}
+        inWindow={container === 'window'}
         overlays={sharedOverlays}
         dialogs={sharedDialogs}
       />

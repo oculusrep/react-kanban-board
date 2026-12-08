@@ -31,6 +31,7 @@ import DigestComposeModal from '../portal/DigestComposeModal';
 import { CLIENT_VISIBLE_STAGES } from '../client-pipeline/pipelineConfig';
 import { getDropboxPropertySyncService } from '../../services/dropboxPropertySync';
 import OpenTasksPanel from '../tasks/OpenTasksPanel';
+import { useObjectWindows } from '../windows/ObjectWindowProvider';
 import StartResearchModal from './StartResearchModal';
 import PastResearchRunsPanel from './PastResearchRunsPanel';
 import { RecentlyBuiltButton } from './RecentlyBuiltButton';
@@ -272,6 +273,7 @@ export default function SiteSubmitSidebar({
   embeddedSection,
 }: SiteSubmitSidebarProps) {
   const { zIndex, bringToFront } = useOverlayStack(isOpen && !embedded);
+  const { windowsEnabled, openObject } = useObjectWindows();
   const showTerms = !embedded || embeddedSection !== 'site';
   const showSite = !embedded || embeddedSection !== 'terms';
   const navigate = useNavigate();
@@ -1181,6 +1183,18 @@ export default function SiteSubmitSidebar({
 
           {/* Action icon buttons - matching old PinDetailsSlideout design */}
           <div className="flex items-center gap-1 ml-2">
+            {/* Open the full deal in a floating window over the map (opt-in users) */}
+            {windowsEnabled && context === 'map' && siteSubmit?.deal_id && (
+              <button
+                onClick={() => openObject({ type: 'deal', id: siteSubmit.deal_id!, title: siteSubmit.deal_name || 'Deal' })}
+                className="p-2 rounded-lg transition-colors bg-white/20 hover:bg-white/30 text-white"
+                title="Open full deal (window over the map)"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                </svg>
+              </button>
+            )}
             {/* Email button (green) - submit-context only */}
             {isEditable && siteSubmit && !isDealDirectMode && (
               <button

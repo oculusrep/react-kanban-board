@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { ObjectWindowProvider } from "./components/windows/ObjectWindowProvider";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { IOSInstallPrompt } from "./components/IOSInstallPrompt";
 import { PWAUpdatePrompt } from "./components/PWAUpdatePrompt";
@@ -157,6 +158,7 @@ function App() {
       <OfflineBanner />
       <PullToRefresh />
       <IOSInstallPrompt />
+      <ObjectWindowProvider>
       <Routes>
         {/* Public route for password reset */}
         <Route path="/reset-password" element={<ResetPasswordPage />} />
@@ -275,6 +277,7 @@ function App() {
           <Route path="typography-test" element={<TypographyTestPage />} />
         </Route>
       </Routes>
+      </ObjectWindowProvider>
       <PWAUpdatePrompt />
     </AuthProvider>
   );

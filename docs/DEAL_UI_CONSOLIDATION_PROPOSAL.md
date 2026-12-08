@@ -157,3 +157,13 @@ Constraints:
 - Tasks shows deal tasks, plus site-submit tasks when the deal has a linked submit (the slideout showed only the submit's tasks in that case).
 - The "View site submit details" and property slideouts opened from the deal form are still slideouts.
 - Not verified in a browser from this session (no `.env`); typecheck and `vite build` pass.
+
+## Deal window — built (preview, same opt-in)
+
+`src/components/windows/ObjectWindowProvider.tsx`, mounted once in `App`. Users with `can_use_new_deal_layout` get it; everyone else keeps navigating to `/deal/:id`.
+
+- **Opens from:** the map slideout header (expand icon, deal pins and site submits linked to a deal), navbar search deal results, Master Pipeline card names and the card menu's Edit (Cmd/Ctrl/Shift/middle-click still opens the full page).
+- **Window:** large (94vw × 90vh, max 1400px), light backdrop, the new deal screen inside. Header buttons: open as full page, minimize, close.
+- **Minimize:** Esc, the minimize button or a backdrop click. Minimized windows become tabs at the bottom-centre of the screen; they stay mounted, so the tab and any unsaved edits survive. Up to 4 windows; opening a 5th drops the oldest minimized one. Opening a deal that's already in the dock restores it.
+- Delete or not-found closes the window. The classic-screen link is hidden inside a window.
+- Not verified in a browser from this session; typecheck count unchanged and `vite build` passes.
