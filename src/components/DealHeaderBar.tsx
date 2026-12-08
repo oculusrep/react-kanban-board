@@ -132,18 +132,9 @@ const DealHeaderBar: React.FC<DealHeaderBarProps> = ({ deal, onDelete, onRefresh
     }).format(amount);
   };
 
-  const formatDate = (dateString: string | null): string => {
-    if (!dateString) return 'Not set';
-    try {
-      return new Date(dateString).toLocaleDateString('en-US', {
-        month: 'numeric',
-        day: 'numeric',
-        year: 'numeric'
-      });
-    } catch {
-      return 'Invalid date';
-    }
-  };
+  // target_close_date is a DATE: parse locally (new Date('YYYY-MM-DD') is UTC
+  // midnight, which renders as the previous day in Eastern time).
+  const formatDate = formatLocalDate;
 
   const getStageColor = (stageLabel: string): string => {
     const stageColors: Record<string, string> = {
