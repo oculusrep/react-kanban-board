@@ -82,7 +82,13 @@ export const DEFAULT_RENT_TERMS: RentTerms = {
 /** Hard stop so a typo (term 1000) can't build a huge table. */
 export const MAX_SCHEDULE_YEARS = 99;
 
-const cents = (n: number) => Math.round(n * 100) / 100;
+// Round half away from zero to cents, like Postgres round(numeric, 2). toPrecision(15) strips the
+// binary float noise first (97575.5 x 5% = 4878.775 is 4878.77499… as a double), so the preview
+// matches deal_rent_schedule() to the cent.
+const cents = (n: number) => {
+  const scaled = Number((Math.abs(n) * 100).toPrecision(15));
+  return (Math.sign(n) * Math.round(scaled)) / 100 || 0;
+};
 const pos = (n: number | null | undefined): n is number => typeof n === 'number' && isFinite(n) && n > 0;
 const int = (n: number | null | undefined) => (pos(n) ? Math.floor(n) : 0);
 

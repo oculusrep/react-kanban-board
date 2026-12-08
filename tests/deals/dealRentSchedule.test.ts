@@ -92,3 +92,25 @@ test('grossCommissionFromSchedule matches the trigger at a new commission %', ()
   assert.equal(grossCommissionFromSchedule(s, 5), 75075); // same figure the round-trip test got from SQL
   assert.equal(grossCommissionFromSchedule(null, 5), null);
 });
+
+// Same figures as scripts/deal_rent_schedule_test.sql steps 1-2, where the database trigger
+// rebuilds the schedule after the deal sidebar changes only Annual Lease Price.
+test('sidebar rent change: 137,000 -> 150,000 re-prices value and fee, year-3 override kept', () => {
+  const t = terms({ escalation: { type: 'periodic', pct: 10, interval_years: 5 }, rent_overrides: { '3': 140000 } });
+  const before = buildDealRentSchedule(inputs({ terms: t, sqft: 2224 }))!;
+  assert.equal(before.totals.base_rent, 1441500);
+  assert.equal(before.totals.gross_commission, 57660);
+  const after = buildDealRentSchedule(inputs({ terms: t, sqft: 2224, annualRent: 150000 }))!;
+  assert.equal(after.years[0].effective_rent, 150000);
+  assert.equal(after.years[2].effective_rent, 140000);
+  assert.equal(after.years[2].override_rent, 140000);
+  assert.equal(after.years[5].effective_rent, 165000);
+  assert.equal(after.totals.base_rent, 1565000);
+  assert.equal(after.totals.gross_commission, 62600);
+});
+
+test('half-cent commissions round up like Postgres round(numeric, 2)', () => {
+  // 97,575.50 x 5% = 4,878.775 (a double holds it as 4,878.77499…)
+  const s = buildDealRentSchedule(inputs({ annualRent: 97575.5, baseTermYears: 1, commissionPct: 5 }))!;
+  assert.equal(s.years[0].commission, 4878.78);
+});

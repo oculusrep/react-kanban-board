@@ -40,30 +40,48 @@ New columns (migration `20261208075117_deal_rent_commission_schedule`):
 
 `rent_terms IS NOT NULL` means the deal is using the calculator.
 
-## How the fee gets there
+## How the fee gets there (server-side, every write path)
 
-`update_deal_calculations` (BEFORE INSERT/UPDATE on `deal`) has a branch for deals with a
-non-empty `rent_schedule.years`:
+`update_deal_calculations` (BEFORE INSERT/UPDATE on `deal`) owns the schedule. For a deal with
+`rent_terms` set, on **every** write — the app, the deal sidebar, MCP `update_deal`, imports,
+anything — it:
 
-- `deal_value` = sum of base-term `effective_rent`
-- `calculated_fee` = `rent_schedule_gross_commission` = sum over base years of
-  `COALESCE(commission_override, ROUND(effective_rent × commission_percent / 100, 2))`
+1. **Keeps year-1 rent, $/SF and SF consistent** for the entry mode. Annual mode: `deal_rent_psf`
+   = annual / SF. Per-SF mode: `deal_asking_lease_price` = SF × rate. If a write changes only the
+   *other* field (e.g. Annual Lease Price edited in the sidebar while the calculator is in per-SF
+   mode), `rent_terms.entry_mode` switches to that field so the edit stands rather than being
+   recalculated away.
+2. **Rebuilds `rent_schedule`** with `public.deal_rent_schedule(rent_terms, annual, psf, sqft,
+   base term, commission %)`. Overrides live in `rent_terms` and are always re-applied. Any
+   `rent_schedule` the client sends is ignored.
+3. **Derives** `deal_value` = base-term rent and `calculated_fee` = `rent_schedule_gross_commission`
+   = gross commission. Then `fee = COALESCE(flat_fee_override, calculated_fee)` and the splits
+   (referral, house, GCI, AGCI, broker shares) flow exactly as before. A **flat fee override still
+   wins**; the schedule card says so when one is set.
 
-Then `fee = COALESCE(flat_fee_override, calculated_fee)` and the splits (referral, house, GCI,
-AGCI, broker shares) flow exactly as before. A **flat fee override still wins**; the schedule card
-says so when one is set.
+So cash position, the deal board and anything else reading `deal.fee` / `deal_value` sees the
+re-priced figures the moment the write commits. Deals with `rent_terms` NULL are untouched (and
+have `rent_schedule` forced to NULL).
 
-Why the trigger and not just the UI: commission % can be changed in the Overview or Commission
-tab, and the Overview form autosaves `deal_value` from its own copy of the form. Deriving both in
-the trigger means neither path can leave `deal_value` or the fee out of step with the schedule.
-`grossCommissionFromSchedule()` in the lib is the same formula, used by the Commission tab's
-live preview; keep the two in step.
+`deal_rent_schedule()` is a port of `buildDealRentSchedule()` in `src/lib/dealRentSchedule.ts`,
+which the UI uses only as the live preview while typing. **Change both together.** They were
+checked equal to the cent on 300 randomised cases (entry modes, options, base/option escalation,
+rent and commission overrides); the TS rounding mirrors Postgres `round(numeric, 2)`.
 
-Deals without a schedule are untouched: same formula as before (verified on a live deal's fee in
-the round-trip test).
+"Stop using schedule" (Commission tab card) nulls `rent_terms`; the trigger clears
+`rent_schedule`. `deal_value` keeps its last value and the fee goes back to
+`deal_value × commission %`.
 
-"Stop using schedule" (Commission tab card) nulls `rent_terms` and `rent_schedule`. `deal_value`
-keeps its last value and the fee goes back to `deal_value × commission %`.
+Migrations: `20261208075117_deal_rent_commission_schedule` (columns; first trigger version),
+`20261208080853_deal_rent_schedule_server_side` (server-side rebuild).
+
+Tests:
+- `npm run test:deals` — the schedule math (`tests/deals/dealRentSchedule.test.ts`).
+- `scripts/deal_rent_schedule_test.sql` — rolled back against the live database: calculator
+  setup, **a sidebar-style Annual Lease Price change re-pricing deal_value and fee with the
+  override kept** (run as an internal user), SF and $/SF edits, a service-role base-term change,
+  commission % change, a stale client schedule ignored, stop-using, a non-calculator deal
+  untouched, and anon unable to call `deal_rent_schedule`.
 
 ## Calculation rules
 
@@ -92,7 +110,6 @@ $1,438,500 and gross commission $57,540, the same figures the deal already carri
 
 ## Known limits
 
-- Rent edited in the deal sidebar (green, `DealDataTab`) updates the stored inputs but not the
-  stored schedule. The schedule re-saves (and `deal_value` / fee follow) the next time the deal's
-  Overview or Commission tab is opened.
 - New (unsaved) deals don't show Rent Terms; save the deal first.
+- A deal page already open in another tab shows its preview from what it loaded; refresh to see
+  an edit made elsewhere. The stored figures are always current.

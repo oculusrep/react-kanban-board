@@ -6,8 +6,9 @@ import {
 
 // One deal's Rent & Commission Calculator state. Both the Overview "Rent Terms" card and the
 // Commission tab's schedule card use this hook against the same deal columns, so there is one
-// stored copy of every input. Changes save themselves (debounced); the database trigger then
-// derives deal_value, calculated_fee and fee from the saved schedule.
+// stored copy of every input. Changes save themselves (debounced). The database trigger rebuilds
+// rent_schedule from the deal's columns on every write — from here or anywhere else — and
+// derives deal_value and the fee from it; the schedule computed here is the live preview.
 
 /** The deal columns the calculator reads. */
 export interface DealRentRow {
@@ -24,15 +25,6 @@ export interface DealRentRow {
 const SAVE_DELAY_MS = 600;
 const num = (v: unknown): number | null => (v == null || v === '' ? null : isFinite(Number(v)) ? Number(v) : null);
 const cents = (n: number) => Math.round(n * 100) / 100;
-
-/** JSON with object keys sorted: jsonb does not keep key order, so plain stringify can't compare. */
-function canonical(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (v && typeof v === 'object') {
-    return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as any)[k])}`).join(',')}}`;
-  }
-  return JSON.stringify(v ?? null);
-}
 
 export function useDealRentCalculator(
   deal: DealRentRow,
@@ -73,18 +65,6 @@ export function useDealRentCalculator(
     [terms, annualRent, rentPsf, sqft, baseTermYears, commissionPct],
   );
 
-  // A deal already using the calculator whose stored schedule no longer matches its inputs
-  // (rent edited in the deal sidebar, or commission % changed elsewhere) re-saves on open.
-  // Compared against what this hook last saved when newer than the deal prop, so a caller that
-  // doesn't pass the saved row back can't cause a save loop.
-  const lastSavedRef = useRef<string | null>(null);
-  useEffect(() => { lastSavedRef.current = null; }, [deal.id]);
-  const stored = lastSavedRef.current ?? canonical(deal.rent_schedule ?? null);
-  useEffect(() => {
-    if (inUse && !dirty && canonical(schedule) !== stored) setDirty(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [schedule, inUse, stored]);
-
   const touch = useCallback(() => { setInUse(true); setDirty(true); }, []);
 
   // Debounced save of every calculator-owned column.
@@ -99,7 +79,8 @@ export function useDealRentCalculator(
         .from('deal')
         .update({
           rent_terms: terms,
-          rent_schedule: schedule,
+          // rent_schedule is rebuilt by the database trigger from these columns (migration
+          // 20261208080853); `schedule` here is only the live preview.
           deal_asking_lease_price: y1,
           deal_rent_psf: psf,
           deal_available_sqft: sqft,
@@ -110,12 +91,11 @@ export function useDealRentCalculator(
         .single();
       setSaving(false);
       if (e) { setError(e.message); return; }
-      lastSavedRef.current = canonical(schedule);
       setDirty(false);
       onSavedRef.current?.(data);
     }, SAVE_DELAY_MS);
     return () => clearTimeout(t);
-  }, [dirty, terms, annualRent, rentPsf, sqft, baseTermYears, schedule, deal.id]);
+  }, [dirty, terms, annualRent, rentPsf, sqft, baseTermYears, deal.id]);
 
   const update = <T,>(setter: (v: T) => void) => (v: T) => { setter(v); touch(); };
   const patchTerms = useCallback((p: Partial<RentTerms>) => { setTerms((t) => ({ ...t, ...p })); touch(); }, [touch]);

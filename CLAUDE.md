@@ -34,6 +34,8 @@ Report each check as passed or failed in one line each, then a plain yes or no. 
 
 The migration history has drifted (40 remote-only versions). Full diagnosis, options, and the reconciliation plan: [docs/SUPABASE_MIGRATION_DRIFT.md](docs/SUPABASE_MIGRATION_DRIFT.md).
 
+**Never apply a migration to production without Mike's go-ahead.** Write the file, show it to him, and wait for him to say "apply". Rolled-back round-trip tests are fine beforehand.
+
 Single application path — file first, psql apply, explicit record:
 
 1. Write the change as a file in `supabase/migrations/` with a `date +%Y%m%d%H%M%S` version. No exceptions, including one-line fixes.
