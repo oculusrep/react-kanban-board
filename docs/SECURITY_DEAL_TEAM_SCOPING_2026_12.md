@@ -342,3 +342,30 @@ Rollback, generated from live production right before applying and round-trip te
 **Not done:** a browser login as Mike. These checks run his database queries as him, but nobody has clicked through the live site; the session cannot reach ovis.oculusrep.com.
 
 Rollback if needed: run `docs/rollback/20261210070026_deal_team_data_scoping_rollback.sql`, redeploy the 23 functions from `1611f83`, and reset `main` to `1611f83` (in that order: functions before migration rollback would fail closed for internal users only until the rollback runs, so roll the functions back first).
+
+## 9. Manual click-through checklist (post-deploy)
+
+**As Mike (admin): everything should look the same as before**
+1. Master Pipeline: loads; all stage columns populated; 825 deals in total.
+2. Open any deal: the Overview, Commission, Payments, Contacts, Notes, Activity and Documents tabs all load.
+3. On that deal, open the Email tab: emails listed; open one; download an attachment.
+4. Dropbox files on that deal (Documents tab): folder lists, a file opens.
+5. Payments (`/payments`): loads; 390 payments.
+6. Reports (`/reports`): every card shows; open Invoice Aging, Rob Report, Goal Dashboard, Site Submit Dashboard.
+7. Gmail settings (`/admin/gmail`): Label Rules and Agent Rules links visible and both open.
+8. Map: site submit pins and a site submit slideout load.
+9. Tasks and Task Queue load.
+
+**Ask Arty to check (broker_full)**
+1. Master Pipeline shows only his and Mike & Arty deals (218).
+2. A deal of his: Payments and Commission tabs load, and he can edit a payment.
+3. He can create a new deal and it opens afterwards.
+4. Gmail settings: no Label Rules / Agent Rules links. Typing `/admin/agent-rules` sends him to the map.
+5. His own emails and attachments open.
+
+**Ask Greg to check (broker_lite)**
+1. Master Pipeline shows only Greg and Mike & Greg deals (37).
+2. No Client Portal link in the menu. Typing `/payments` or `/tasks` sends him to the map.
+3. A deal of his opens; its emails are only ones linked to his deals.
+
+If Mike's checks show anything missing, run the rollback in §8.
