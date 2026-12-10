@@ -53,6 +53,7 @@ export function supabaseStore(db: SupabaseClient): TriageStore {
     async connectionForUser(userId) {
       const res = await db.from('gmail_connection')
         .select('id, google_email, user_id, user:user_id (name, first_name, last_name)')
+        .eq('send_only', false)
         .eq('user_id', userId).limit(1);
       const rows = must(res, 'gmail_connection');
       return rows.length ? connFrom(rows[0]) : null;
@@ -61,6 +62,7 @@ export function supabaseStore(db: SupabaseClient): TriageStore {
     async connectionForEmail(email) {
       const res = await db.from('gmail_connection')
         .select('id, google_email, user_id, user:user_id (name, first_name, last_name)')
+        .eq('send_only', false)
         .ilike('google_email', email).limit(1);
       const rows = must(res, 'gmail_connection');
       return rows.length ? connFrom(rows[0]) : null;

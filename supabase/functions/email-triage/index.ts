@@ -145,6 +145,7 @@ serve(async (req) => {
     const { data: ownerConn, error: ownerErr } = await supabase
       .from('gmail_connection')
       .select('id, google_email')
+      .eq('send_only', false)
       .eq('google_email', triageMailbox)
       .eq('is_active', true)
       .maybeSingle();
@@ -397,6 +398,7 @@ serve(async (req) => {
               const { data: connection } = await supabase
                 .from('gmail_connection')
                 .select('*')
+                .eq('send_only', false)
                 .eq('id', gmailConnectionId)
                 .single();
 
@@ -465,6 +467,7 @@ serve(async (req) => {
                       const { data: others } = await supabase
                         .from('gmail_connection')
                         .select('id, google_email, access_token')
+                        .eq('send_only', false)
                         .neq('id', gmailConnectionId)
                         .eq('is_active', true);
 

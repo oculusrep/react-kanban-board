@@ -65,7 +65,7 @@ async function settings(db: SupabaseClient): Promise<ReportSettings> {
 
 /** Gmail access for the sender's connection, refreshing the token when needed. */
 async function gmailFor(db: SupabaseClient, email: string) {
-  const { data: conn, error } = await db.from('gmail_connection').select('*').eq('google_email', email).eq('is_active', true).maybeSingle();
+  const { data: conn, error } = await db.from('gmail_connection').select('*').eq('send_only', false).eq('google_email', email).eq('is_active', true).maybeSingle();
   if (error || !conn) throw new Error(`No active Gmail connection for ${email}`);
   let token = conn.access_token as string;
   if (isTokenExpired(conn.token_expires_at)) {

@@ -86,6 +86,7 @@ serve(async (req: Request) => {
           *,
           user:user_id (name, first_name, last_name)
         `)
+        .eq('send_only', false)
         .eq('user_id', invitedByUserId)
         .eq('is_active', true)
         .single();
@@ -102,6 +103,7 @@ serve(async (req: Request) => {
           *,
           user:user_id (name, first_name, last_name)
         `)
+        .eq('send_only', false)
         .eq('is_active', true)
         .limit(1)
         .single();

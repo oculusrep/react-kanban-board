@@ -115,6 +115,7 @@ serve(async (req) => {
     const { data: conn } = await supabase
       .from('gmail_connection')
       .select('id, google_email, access_token, refresh_token, token_expires_at')
+      .eq('send_only', false)
       .eq('id', row.gmail_connection_id)
       .maybeSingle();
     if (!conn) return 'no gmail_connection on this commitment';

@@ -100,7 +100,7 @@ serve(async (req) => {
 
   try {
     const { data: connections, error } = await supabase
-      .from('gmail_connection').select('*').eq('is_active', true);
+      .from('gmail_connection').select('*').eq('send_only', false).eq('is_active', true);
     if (error) throw new Error(`connections: ${error.message}`);
 
     // The canary's own label changes must never reach the correction set. This

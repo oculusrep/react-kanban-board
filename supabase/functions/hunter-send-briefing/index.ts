@@ -71,6 +71,7 @@ serve(async (req) => {
         *,
         user:user_id (name, first_name, last_name)
       `)
+      .eq('send_only', false)
       .eq('is_active', true)
       .order('created_at', { ascending: true })
       .limit(1)

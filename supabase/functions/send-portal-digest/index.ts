@@ -96,6 +96,7 @@ serve(async (req) => {
     const { data: gmail, error: gmailError } = await supabase
       .from('gmail_connection')
       .select('*')
+      .eq('send_only', false)
       .eq('user_id', brokerRow.auth_user_id)
       .eq('is_active', true)
       .single();

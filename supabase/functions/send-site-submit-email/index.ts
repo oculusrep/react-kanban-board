@@ -4,6 +4,10 @@
  * Sends site submit emails via Gmail API on behalf of the authenticated user.
  * Uses the user's Gmail connection to send emails that appear in their Sent folder.
  *
+ * The ONLY function that accepts a send_only Gmail connection (broker_lite, gmail.send
+ * scope only): it sends and never reads the mailbox. Every other function filters
+ * send_only = false. docs/GMAIL_SEND_ONLY_BROKER_LITE.md
+ *
  * Migrated from Resend to Gmail for consistency with Hunter outreach emails.
  */
 
@@ -93,17 +97,36 @@ serve(async (req) => {
       }
     }
 
-    if (!userEmail) {
+    if (!userEmail || !userId || !authHeader) {
       return new Response(
         JSON.stringify({
           success: false,
-          error: 'User email not found. Please ensure you are logged in.',
+          error: 'User not found. Please ensure you are logged in.',
         }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
 
-    // Get Gmail connection for this user
+    // A client acting as the caller, so RLS decides what they can reach. The service-role
+    // client above writes the activity and metadata; this one gates which site submit.
+    const callerClient = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      { global: { headers: { Authorization: authHeader } } },
+    )
+    const { data: visibleSubmit } = await callerClient
+      .from('site_submit')
+      .select('id')
+      .eq('id', siteSubmitId)
+      .maybeSingle()
+    if (!visibleSubmit) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Site submit not found' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    // Get Gmail connection for this user. Full and send_only connections both work here.
     const { data: connection, error: connError } = await supabaseClient
       .from('gmail_connection')
       .select('*')
@@ -368,8 +391,10 @@ serve(async (req) => {
       )
     }
 
-    // Build CC list
-    const ccList = ['mike@oculusrep.com', 'asantos@oculusrep.com']
+    // Build CC list: Mike always; Arty only when he's on the deal team for this site submit
+    // (site_submit_team_cc, same rule the composer uses); the sender.
+    const { data: teamCc } = await callerClient.rpc('site_submit_team_cc', { p_site_submit_id: siteSubmitId })
+    const ccList = ['mike@oculusrep.com', ...((teamCc as string[] | null) ?? [])]
     if (userEmail && !ccList.includes(userEmail)) {
       ccList.push(userEmail)
     }

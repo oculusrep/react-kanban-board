@@ -106,7 +106,7 @@ serve(async (req) => {
   // ------------------------------------------------------------------
   if (init) {
     const { data: conns } = await supabase.from('gmail_connection')
-      .select('*').eq('is_active', true).eq('google_email', initMailbox ?? '').limit(1);
+      .select('*').eq('send_only', false).eq('is_active', true).eq('google_email', initMailbox ?? '').limit(1);
     const connection = conns?.[0] as GmailConnection | undefined;
     if (!connection) {
       return new Response(JSON.stringify({ success: false, error: 'mailbox not found' }), {
@@ -192,7 +192,7 @@ serve(async (req) => {
 
     for (const canary of (canaries ?? []) as CanaryRow[]) {
       const { data: connRows } = await supabase
-        .from('gmail_connection').select('*').eq('id', canary.gmail_connection_id).limit(1);
+        .from('gmail_connection').select('*').eq('send_only', false).eq('id', canary.gmail_connection_id).limit(1);
       const connection = connRows?.[0] as GmailConnection | undefined;
       if (!connection) {
         await fail(canary, 'connection_missing', `gmail_connection ${canary.gmail_connection_id} not found`);

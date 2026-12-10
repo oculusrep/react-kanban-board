@@ -136,7 +136,7 @@ serve(async (req) => {
     // ---- Mailbox: the owner's, resolved by address, never by hardcoded id.
     const mailbox = Deno.env.get('TRIAGE_MAILBOX') ?? 'mike@oculusrep.com';
     const { data: conn, error: connErr } = await supabase
-      .from('gmail_connection').select('*').eq('google_email', mailbox).eq('is_active', true).maybeSingle();
+      .from('gmail_connection').select('*').eq('send_only', false).eq('google_email', mailbox).eq('is_active', true).maybeSingle();
     if (connErr) throw new Error(`connection: ${connErr.message}`);
     if (!conn) throw new Error(`no active gmail_connection for ${mailbox}`);
     const connection = conn as GmailConnection;

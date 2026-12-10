@@ -97,6 +97,7 @@ serve(async (req) => {
     let query = supabase
       .from('gmail_connection')
       .select('*')
+      .eq('send_only', false)
       .eq('is_active', true);
 
     if (targetConnectionId) {

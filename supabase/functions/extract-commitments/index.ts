@@ -353,7 +353,7 @@ serve(async (req) => {
   try {
     const { data: allConns } = await supabase
       .from('gmail_connection')
-      .select('id, google_email, user:user_id (first_name, last_name, name)');
+      .select('id, google_email, user:user_id (first_name, last_name, name)').eq('send_only', false);
     // Non-admins extract from (and are shown) only their own mailbox.
     let conns = allConns;
     if (caller.kind === 'internal_user' && !isAdminCaller(caller)) {

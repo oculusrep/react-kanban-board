@@ -275,7 +275,7 @@ serve(async (req) => {
       label: String(r.label),
     }));
 
-    let q = supabase.from('gmail_connection').select('*').eq('is_active', true);
+    let q = supabase.from('gmail_connection').select('*').eq('send_only', false).eq('is_active', true);
     if (onlyMailbox) q = q.eq('google_email', onlyMailbox);
     const { data: connections, error } = await q;
     if (error) throw new Error(`connections: ${error.message}`);

@@ -389,3 +389,10 @@ Incident during deploy: `cash-reports` had `verify_jwt = false` live but no `con
 **Same trap, fixed in config the same day:** 21 more functions are live with `verify_jwt = false` but have no `config.toml` entry, so the next plain `supabase functions deploy` of any of them turns verification on: bookkeeper-query, friday-cfo-email, hunter-send-briefing, hunter-zoominfo-enrich, send-portal-invite and 16 `quickbooks-*` functions. All 21 now have `verify_jwt = false` entries in `config.toml` (no deploy needed); every `verify_jwt` entry in `config.toml` was checked against the live setting and all match.
 
 Also found: `.gitignore` excludes `*.sql`, so files under `docs/rollback/` must be added with `git add -f`. The deal-team scoping rollback linked in §6 had not been committed until this change.
+
+## 11. Follow-up: send-only Gmail for broker_lite (branch, not yet live)
+
+broker_lite can connect Gmail with the `gmail.send` scope only. Only `send-site-submit-email`
+uses that connection, and every other Gmail function skips it. Also on that branch: signed
+OAuth state, no browser writes to `gmail_connection`, and Arty CC'd by default only on his
+deal-team site submits. See [GMAIL_SEND_ONLY_BROKER_LITE.md](GMAIL_SEND_ONLY_BROKER_LITE.md).

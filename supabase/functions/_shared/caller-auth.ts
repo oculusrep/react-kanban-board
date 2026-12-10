@@ -196,7 +196,7 @@ export async function ownConnectionIds(
   caller: Extract<Caller, { kind: 'internal_user' }>,
 ): Promise<string[]> {
   const ids = [caller.userId, caller.authUserId].filter((x): x is string => !!x);
-  const { data, error } = await db.from('gmail_connection').select('id').in('user_id', ids);
+  const { data, error } = await db.from('gmail_connection').select('id').eq('send_only', false).in('user_id', ids);
   if (error) throw new Error(`gmail_connection lookup failed: ${error.message}`);
   return ((data ?? []) as { id: string }[]).map((r) => r.id);
 }

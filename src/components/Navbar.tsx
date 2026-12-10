@@ -700,6 +700,17 @@ export default function Navbar() {
                       📧 Gmail Integration
                     </button>
                   )}
+                  {userRole === 'broker_lite' && (
+                    <button
+                      onClick={() => {
+                        navigate('/settings/gmail');
+                        setIsReportsMenuOpen(false);
+                      }}
+                      className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors font-medium"
+                    >
+                      📧 Gmail (send only)
+                    </button>
+                  )}
                   {(userRole === 'admin' || hasPermission('can_manage_portal_settings')) && (
                     <button
                       onClick={() => {
@@ -1413,6 +1424,17 @@ export default function Navbar() {
                     className="w-full text-left px-4 py-2 rounded hover:bg-blue-50 text-gray-700"
                   >
                     📧 Gmail Integration
+                  </button>
+                )}
+                {userRole === 'broker_lite' && (
+                  <button
+                    onClick={() => {
+                      navigate('/settings/gmail');
+                      setIsMobileMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2 rounded hover:bg-blue-50 text-gray-700"
+                  >
+                    📧 Gmail (send only)
                   </button>
                 )}
                 {(userRole === 'admin' || hasPermission('can_manage_portal_settings')) && (
