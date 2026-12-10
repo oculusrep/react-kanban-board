@@ -34,14 +34,31 @@ Migration: `supabase/migrations/20261210112121_create_site_submit_here.sql` (app
 - broker_lite cannot INSERT into `property` under the current RLS (the policy covers admin, broker_full, va and testing only). That means the older "Create Property Here" path fails for Greg. This flow works around it only through the RPC.
 
 ## broker_lite: properties, site submits, deals (2026-12-10)
-- **Properties:** migration `20261210113456_broker_lite_create_properties.sql` lets broker_lite users:
-  - INSERT any property;
-  - UPDATE properties they created, or properties under a site submit they can see.
-  They still cannot DELETE properties.
-- **Site submits:** unchanged. broker_lite can create site submits only for their own clients (`broker_lite_client_ids()`).
-- **Deals:** the RLS was already correct. A broker_lite user can create a deal only on a team they are on (for Greg, "Greg" or "Mike & Greg"). A deal with no team defaults to their own team (trigger `default_broker_lite_deal_team`).
-- **Deal-team dropdowns:** on the deal form and the Convert to Deal pop-up, these now list only those teams (`src/lib/dealTeams.ts`). Convert to Deal refuses a team carried over from an assignment that the user is not on, with "Pick a deal team you are on".
-- **Not covered for broker_lite:**
-  - commission_split and payment writes (broker_full and up only);
-  - assignment updates during conversion (the link to the assignment is skipped with a warning);
-  - property_unit and property_contact writes.
+Migration `20261210113456_broker_lite_create_properties.sql` is applied and recorded. Rollback: `supabase/rollbacks/20261210113456_broker_lite_create_properties_down.sql`.
+
+- **Create a property:** any.
+- **Edit a property:** only if every site submit and deal attached to it is in scope. The check is `property_broker_lite_in_scope(id)`, which is SECURITY DEFINER, so it counts all rows and is not limited by the user's own RLS.
+  - A deal is in scope if it is on one of his deal teams ("Mike & Greg" counts) or he created it.
+  - A site submit is in scope if it is for his client, he created it, or it is on his team's deal. If it has a deal, that deal must also be in scope.
+  - NULLs count as out of scope. For example, a deal with no team that someone else created is out of scope.
+- **Delete a property:** it must pass the edit rule AND have nothing linked to it. That includes his own site submits, deals and contacts, and anything else that has a foreign key to `property`. The list of tables is read from the catalog, so a table added later is covered automatically. If anything is linked, the user sees a message naming what is linked, e.g. `Can't delete "X": it is linked to 1 site submit.` Out-of-scope edits and deletes affect 0 rows and show no message (RLS).
+- **Property contacts:** add, edit and remove on any property he may edit.
+- **Site submits:** unchanged; his own clients only.
+- **Deals:** only on teams he is on. The deal-team dropdowns on the deal form and the Convert to Deal pop-up list only those teams (`src/lib/dealTeams.ts`).
+- **Unchanged:** admin, broker_full and va.
+- **Still not allowed for broker_lite:**
+  - commission_split and payment writes;
+  - assignment updates during conversion (skipped with a warning);
+  - property_unit writes.
+
+Tested as Greg, with every change rolled back:
+| Case | Edit | Delete |
+|---|---|---|
+| a. Property he created, nothing linked | allowed | allowed |
+| b. Only his site submit | allowed | refused (linked) |
+| c. A "Mike & Greg" deal | allowed | refused (linked) |
+| d. His site submit plus Mike's Starbucks site submit, an Arty-team deal, or a Mike deal with no team | refused | refused |
+| e. A comp linked | allowed | refused (linked) |
+
+- **f. Contacts:** on (a), add, edit and remove are allowed. On (d), all are refused.
+- **Arty:** everything allowed, the same as before.
