@@ -1005,6 +1005,15 @@ CREATE POLICY site_submit_comment_deal_team_scope ON public.site_submit_comment 
                     AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
 
 -- ---------------------------------------------------------------------------
+-- 10e. broker_lite loses Client Portal (decision 2026-12-10). The menu showed the portal link
+-- but PortalRoute refused the role, so this only removes a dead link. Set to false rather than
+-- removed, so User Management shows it as an explicit "off".
+-- ---------------------------------------------------------------------------
+UPDATE public.role
+   SET permissions = jsonb_set(permissions, '{can_access_client_portal}', 'false'::jsonb)
+ WHERE name = 'broker_lite';
+
+-- ---------------------------------------------------------------------------
 -- 11. Grants: new helper functions are callable by signed-in users only.
 -- ---------------------------------------------------------------------------
 REVOKE ALL ON FUNCTION public.deal_scope_unrestricted() FROM PUBLIC, anon;

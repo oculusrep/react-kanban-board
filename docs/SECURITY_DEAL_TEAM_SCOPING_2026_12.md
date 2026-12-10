@@ -76,6 +76,7 @@ One helper decides scope everywhere: `public.visible_deal_ids()` (NULL = unrestr
 | `set_portal_file_visibility` | Any internal user could hide or show portal files on any deal or site submit. Now refused (`not found`) outside the caller's scope. |
 | `commitment`, `commitment_extraction_run` | Promises extracted from a mailbox were readable by every internal user (Greg: 455). Now the email rule: own mailbox, or a commitment on a visible deal. Runs: own mailbox only. |
 | Deal child tables: `critical_date`, `deal_contact`, `contact_deal_role`, `deal_stage_history`, `deal_activity_state`, `deal_court_event`, `deal_gate_date`, `deal_package`, `payout_date_change`, `site_submit_comment` | One `RESTRICTIVE` policy each, ANDed onto the existing ones: a row on a deal outside the caller's scope is invisible and unwritable. Rows with no deal, admin/VA and portal users unchanged. |
+| `role` (broker_lite) | `can_access_client_portal` set to false (decision 2026-12-10). The menu showed Greg a Client Portal link that the portal route refused. |
 | `site_submit_visible_to(...)` | New `SECURITY DEFINER` helper for the `dropbox_mapping` and `set_portal_file_visibility` checks. `EXECUTE` to `authenticated`/`service_role` only. |
 
 ### Edge functions
@@ -129,6 +130,7 @@ Every screen the menus hide from a role now also refuses its URL, and a refused 
 | `/site-analysis` | `can_view_site_analysis` | Greg |
 | `/triage` | admin or VA (Mike's mailbox triage; no menu link) | Arty, Greg |
 | `/admin/label-rules` | admin (was Gmail permission; its RPC is admin/VA now). The link on Gmail settings is admin-only too. | Arty, Greg |
+| `/admin/agent-rules` | admin (decision 2026-12-10; was Gmail permission). Links on Gmail settings and Email Review are admin-only. The `agent_rules` table was already admin-only for reads and writes (`agent_rules_admin_all`), so the page could not load rules for Arty anyway. | Arty, Greg |
 | `/family` | admin or `family_viewer` (its data call was already refused server-side) | Arty, Greg |
 | `/search-test`, `/search-debug`, `/mapping-old`, `/typography-test` | admin (developer pages with no link) | Arty, Greg |
 
@@ -260,8 +262,8 @@ How it was run: the real router and guards in Chromium (Playwright against the V
 
 | User | Hidden URLs typed | Redirected to `/mapping` | URLs that should open | Opened |
 |---|--:|--:|--:|--:|
-| Greg (broker_lite + Master Pipeline override) | 62 | 62 | 11 | 11 |
-| Arty (broker_full + Site Analysis, Starbucks layer, Arty Draw overrides) | 42 | 42 | 14 | 14 |
+| Greg (broker_lite + Master Pipeline override; portal off) | 62 | 62 | 11 | 11 |
+| Arty (broker_full + Site Analysis, Starbucks layer, Arty Draw overrides) | 43 | 43 | 15 | 15 |
 | Mike (admin, owner) | — | — | 73 (all of the above) | 73 |
 
 Greg's hidden list covers every route in the router he should not reach: the admin, finance, owner, Hunter and portal-admin pages; the Gmail pages (`/admin/gmail`, agent rules, label rules, email review, flagged emails); tasks, tours, assignments, Starbucks board/pipeline/packages and site-submit dashboard (his role has these off); every permission-gated report; `/payments`, `/triage`, `/site-analysis`, `/family`, `/portal/map` and the developer pages. Greg's Master Pipeline opens (his override); Arty's Arty Draw report and Site Analysis open (his overrides).
@@ -299,6 +301,9 @@ Read-only code review of `src/` against the migration (a separate review pass), 
 
 ## 6. Deploy order (when approved)
 
+Rollback, generated from live production right before applying and round-trip tested (migrate then roll back inside an aborted transaction: all 92 policies, the 9 replaced function bodies, the view option and the role permissions came back identical; only the listing order of one function's five grants differed): [`docs/rollback/20261210070026_deal_team_data_scoping_rollback.sql`](rollback/20261210070026_deal_team_data_scoping_rollback.sql). Edge functions roll back by redeploying from the previous `main` commit; the frontend by reverting the merge.
+
+
 1. Apply the migration with psql `--single-transaction` and record it in `supabase_migrations.schema_migrations` (CLAUDE.md).
 2. **Then** deploy the changed edge functions: `_shared/caller-auth.ts` calls `visible_deal_ids()`, so a function deployed before the migration would refuse every internal user (it fails closed).
    - Functions: dropbox-proxy, ovis-knowledge-capture, deal-docs, deal-synopsis, portal-synopsis, send-portal-digest, commitment-action, extract-commitments, gmail-sync, email-triage, backfill-attachments, backfill-gmail-labels, label-canary, label-inbox, label-watcher, property-email-filter, get-attachment, gmail-connect, gmail-callback, ovis-mcp.
@@ -312,8 +317,8 @@ Read-only code review of `src/` against the migration (a separate review pass), 
 - **`gmail-callback` trusts an unsigned, base64 `state`** carrying `user_id`. Anyone who completes Google OAuth could attach a mailbox to another OVIS user id. The new role check blocks `broker_lite` targets only. This was pre-existing; signing the state is the fix.
 - **Contacts, properties and clients stay open** (as instructed). Their pages still list everything, but any deal, payment or email shown on them now goes through the scoped policies; embedded `deal:deal_id(...)` joins return null for hidden deals.
 - **The client-level "Chinese wall"** from BROKER_LIMITED_ROLE_SPEC is still not built.
-- **`PortalRoute` uses stale role names** (`broker_limited`, `assistant`). broker_lite has `can_access_client_portal` on, so Greg sees "Client Portal" in the menu, but the route refuses him (now by redirecting home). Decide whether broker_lite should get the portal; not changed here.
-- **Gmail sub-pages stay open to broker_full** (`/admin/agent-rules`, `/admin/email-review`, `/admin/flagged-emails`): their email data is now scoped by RLS, but agent rules are shared configuration that Arty can edit.
+- **`PortalRoute` lists stale role names** (`broker_limited`, `assistant`). Harmless now that broker_lite has no portal permission; worth tidying.
+- **Email review and flagged emails stay open to broker_full** (`/admin/email-review`, `/admin/flagged-emails`); their email data is scoped by RLS.
 - **`assignment.deal_id`**: Greg can read 31 assignments that point at other teams' deals. Assignments are client-level and his role cannot open them; scoping them by deal would hide client work from brokers who share the client.
 - **`pause_package`** lets any internal user pause any Starbucks package, and **`record_portal_site_submit_view`** trusts its `p_user_id` argument. Writes only; no data returned.
 - **Portal and other non-internal users keep unrestricted `dropbox_mapping` reads** (pre-existing; the new policy only narrows internal brokers).

@@ -953,6 +953,8 @@ const GmailSettingsPage: React.FC = () => {
             </span>
           )}
         </Link>
+        {/* Agent rules are shared settings for every mailbox: admin only (route is AdminRoute). */}
+        {userRole === 'admin' && (
         <Link
           to="/admin/agent-rules"
           className="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
@@ -962,6 +964,7 @@ const GmailSettingsPage: React.FC = () => {
           </svg>
           Agent Rules
         </Link>
+        )}
         {/* Label rules cover every mailbox: admin only (route is AdminRoute). */}
         {userRole === 'admin' && (
         <Link
