@@ -323,3 +323,22 @@ Rollback, generated from live production right before applying and round-trip te
 - **`pause_package`** lets any internal user pause any Starbucks package, and **`record_portal_site_submit_view`** trusts its `p_user_id` argument. Writes only; no data returned.
 - **Portal and other non-internal users keep unrestricted `dropbox_mapping` reads** (pre-existing; the new policy only narrows internal brokers).
 - **`get_research_coverage` and `site_pipeline_matrix`** are definer functions over market-research data. They return no deal data; left as is.
+
+---
+
+## 8. Production deploy (2026-12-10)
+
+| Step | Result |
+|---|---|
+| Rollback ready | Generated from live, round-trip tested; live schema fingerprint re-checked against the snapshot just before applying (identical). |
+| Migration `20261210070026` | Applied in one transaction with its `schema_migrations` row. psql could not reach the database from the session (the pooler host does not resolve there), so the file was sent through the Supabase Management API query endpoint wrapped in `BEGIN … INSERT schema_migrations … COMMIT`. This is not the MCP `apply_migration` tool and stamps no version of its own. |
+| Edge functions | 23 deployed (`--use-api`), each version +1, every `verify_jwt` unchanged, every one boots (CORS preflight 200; `gmail-callback` 302 as normal). Unauthenticated calls to `deal-docs`, `ovis-mcp`, `label-inbox` return a clean 401. |
+| Frontend | `main` fast-forwarded `1611f83` → `0713af0`; Vercel production deployment succeeded. |
+
+**Mike, after the migration** (his screens' queries, as him): master pipeline deal count, per-stage counts, fee and weighted totals; one deal with its contacts, critical dates, email tab, payments and splits; all payments and their total; payment splits; invoice aging; stage-info and forecasting views; prospecting metrics; site submits; Dropbox mappings and folder path; commitments; label-rule proposals. **All 22 metrics identical to the pre-deploy baseline.**
+
+**Arty and Greg, live vs the rolled-back test:** every out-of-scope count is 0, and the full table sweep is identical to the test. The only differences are new data since the test runs: 27 new tasks (none on a deal, visible to everyone) and 37 new emails.
+
+**Not done:** a browser login as Mike. These checks run his database queries as him, but nobody has clicked through the live site; the session cannot reach ovis.oculusrep.com.
+
+Rollback if needed: run `docs/rollback/20261210070026_deal_team_data_scoping_rollback.sql`, redeploy the 23 functions from `1611f83`, and reset `main` to `1611f83` (in that order: functions before migration rollback would fail closed for internal users only until the rollback runs, so roll the functions back first).
