@@ -43,6 +43,7 @@ import RestaurantSlideout from '../components/mapping/slideouts/RestaurantSlideo
 import StarbucksSlideout from '../components/mapping/slideouts/StarbucksSlideout';
 import SiteSubmitSidebar from '../components/shared/SiteSubmitSidebar';
 import MapContextMenu from '../components/mapping/MapContextMenu';
+import PropertyDeleteDialog from '../components/property/PropertyDeleteDialog';
 import CreateSiteSubmitHereModal, { SiteSubmitHereTarget, SiteSubmitHereResult } from '../components/mapping/CreateSiteSubmitHereModal';
 import DemographicsAnalysisSlideout, {
   PrefilledCacheState,
@@ -84,7 +85,6 @@ import { STAGE_CATEGORIES } from '../components/mapping/SiteSubmitPin';
 import { Link, useLocation } from 'react-router-dom';
 import { supportsRightClick, isTouchDevice } from '../utils/deviceDetection';
 import { supabase } from '../lib/supabaseClient';
-import ConfirmDialog from '../components/ConfirmDialog';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import DeleteConfirmationModal from '../components/DeleteConfirmationModal';
@@ -470,7 +470,6 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   const [suppressMapContextMenu, setSuppressMapContextMenu] = useState<boolean>(false);
 
   // Delete property state
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [propertyToDelete, setPropertyToDelete] = useState<string | null>(null);
   const { toast, showToast } = useToast();
 
@@ -2254,58 +2253,13 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   };
 
   // Handle property deletion
-  const handleDeleteProperty = async (propertyId: string) => {
-    console.log('🗑️ Delete property requested:', propertyId);
-
-    try {
-      // Check for related deals
-      const { data: relatedDeals, error: dealsError } = await supabase
-        .from('deal')
-        .select('id, deal_name')
-        .eq('property_id', propertyId);
-
-      if (dealsError) throw dealsError;
-
-      // Check for related site submits
-      const { data: relatedSiteSubmits, error: siteSubmitsError } = await supabase
-        .from('site_submit')
-        .select('id, loi_date, year_1_rent')
-        .eq('property_id', propertyId);
-
-      if (siteSubmitsError) throw siteSubmitsError;
-
-      // Show warnings if there are related records
-      if (relatedDeals && relatedDeals.length > 0) {
-        const dealNames = relatedDeals.map(d => d.deal_name || 'Unnamed Deal').join(', ');
-        const confirmed = window.confirm(
-          `Warning: This property is attached to ${relatedDeals.length} deal(s):\n\n${dealNames}\n\nDeleting this property will remove the property reference from these deals. Do you want to continue?`
-        );
-        if (!confirmed) return;
-      }
-
-      if (relatedSiteSubmits && relatedSiteSubmits.length > 0) {
-        const siteSubmitInfo = relatedSiteSubmits
-          .map((s, idx) => `${idx + 1}. Site Submit (${s.loi_date || 'No LOI date'})`)
-          .join('\n');
-        const confirmed = window.confirm(
-          `Warning: This property is attached to ${relatedSiteSubmits.length} site submit(s):\n\n${siteSubmitInfo}\n\nDeleting this property will remove the property reference from these site submits. Do you want to continue?`
-        );
-        if (!confirmed) return;
-      }
-
-      // If no related records or user confirmed, show final delete confirmation
-      setPropertyToDelete(propertyId);
-      setShowDeleteConfirm(true);
-    } catch (error) {
-      console.error('Error checking related records:', error);
-      showToast(`Error checking related records: ${error instanceof Error ? error.message : 'Unknown error'}`, { type: 'error' });
-    }
+  // Opens PropertyDeleteDialog, which lists what is linked and asks to confirm / override.
+  const handleDeleteProperty = (propertyId: string) => {
+    setPropertyToDelete(propertyId);
   };
 
   const confirmDeleteProperty = async () => {
     if (!propertyToDelete) return;
-
-    setShowDeleteConfirm(false);
 
     try {
       console.log('🗑️ Deleting property:', propertyToDelete);
@@ -5008,18 +4962,11 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
         visible={toast.visible}
       />
 
-      {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={showDeleteConfirm}
-        title="Delete Property"
-        message="Are you sure you want to permanently delete this property? This will also delete all associated property contacts, property units, activities, and notes. This action cannot be undone."
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
+      {/* Delete Property: lists linked records, Override for admin/broker_full */}
+      <PropertyDeleteDialog
+        propertyId={propertyToDelete}
+        onCancel={() => setPropertyToDelete(null)}
         onConfirm={confirmDeleteProperty}
-        onCancel={() => {
-          setShowDeleteConfirm(false);
-          setPropertyToDelete(null);
-        }}
       />
 
       {/* Delete Site Submit Confirmation Modal */}

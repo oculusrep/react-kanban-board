@@ -62,3 +62,16 @@ Tested as Greg, with every change rolled back:
 
 - **f. Contacts:** on (a), add, edit and remove are allowed. On (d), all are refused.
 - **Arty:** everything allowed, the same as before.
+
+## Deleting a property: warning + Override (all roles)
+`PropertyDeleteDialog` (`src/components/property/PropertyDeleteDialog.tsx`) replaces the old confirm boxes on the map and on the property page.
+- It calls `property_linked_records(id)` (migration `20261210114250`). That function is SECURITY DEFINER, so its counts include records the user cannot see. It returns, for every table with a foreign key to property:
+  - the count of linked rows;
+  - what a delete does to them: **blanked out** (set null), **deleted with it** (cascade), or **prevents the delete**;
+  - **whose** they are: deals by deal team, other tables by creator's first name.
+
+  It never returns record names.
+- **If nothing is linked:** a plain "Delete?" confirm.
+- **admin, broker_full, va:** see the list and an **Override — delete anyway** button. This is a UI confirmation; the database does not block their deletes.
+- **broker_lite:** sees the list and no Override. The database refuses the delete too.
+- **Anything that prevents the delete** (e.g. a municipal project): no Override for anyone.
