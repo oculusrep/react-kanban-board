@@ -103,3 +103,7 @@ verify_jwt = false
 # service role / internal user JWT), so pg_cron can call it without a user JWT.
 [functions.deal-docs]
 verify_jwt = false
+
+[functions.cash-reports]
+# pg_cron calls with the publishable key + X-Cron-Secret; the function does its own auth checks.
+verify_jwt = false

@@ -369,3 +369,23 @@ Rollback if needed: run `docs/rollback/20261210070026_deal_team_data_scoping_rol
 3. A deal of his opens; its emails are only ones linked to his deals.
 
 If Mike's checks show anything missing, run the rollback in §8.
+
+## 10. Follow-up changes, deployed 2026-12-10 (afternoon)
+
+| Change | Where |
+|---|---|
+| Greg (broker_lite) no longer sees the Starbucks Pipeline card, 2025 Rob Report, KPI Dashboard or Coach Dashboard (menu and URL). Arty, the VA and coaches keep the dashboards. | `ReportsPage.tsx`, `Navbar.tsx`, `App.tsx` |
+| broker_lite notes: a client-linked note (no deal link) needs a client the broker is listed on (`client_broker`). Deal-linked notes still need a visible deal; notes on neither stay visible. broker_full/admin/VA unchanged. | `20261210100339_broker_lite_note_client_scope.sql` |
+| Cash plan "Will it pay?" status, set date and review note moved off `deal` into `deal_cash_plan`, readable and writable only by the owner (`is_ovis_owner()`: admin role and the owner's login). Edge functions read it with the service key. | `20261210094136_deal_cash_plan_owner_only.sql`; `CashPlanStatusControl.tsx`, `CashPlanPage.tsx`, `_shared/cashflow/data.ts`, `ovis-mcp/cash_plan.ts` |
+
+Verification:
+- Rolled back first: all 46 cash plan rows copy; Mike reads 46 and writes, Arty and Greg read 0 and are refused; `select *` on `deal` works for all. Greg's notes 1,318 → 1,175 (143 client notes for other clients), Mike and Arty unchanged.
+- Rollbacks (`docs/rollback/`) round-trip tested: note policies, cash plan columns, all row data, check constraint and comments restore identically (the columns return at the end of the column order).
+- URL checks: Greg 73/73 and Arty 60/60 behave as specified, Mike opens 73/73; Coach Dashboard: Greg → `/mapping`, Arty and Mike open it.
+- Live after deploy: Mike's 22 screen metrics identical; Mike reads 46/46 cash plan rows and 1 review note; Arty and Greg 0 cash plan rows; Greg 1,175 notes; zero out-of-scope rows for both.
+
+Incident during deploy: `cash-reports` had `verify_jwt = false` live but no `config.toml` entry, so the CLI deployed it with verification on (v2). Its scheduler calls it without a user JWT. Redeployed with `--no-verify-jwt` about two minutes later (v3) and added to `config.toml`. No scheduled run fell in that window (it runs at 7 AM ET).
+
+**Same trap, not fixed:** 21 more functions are live with `verify_jwt = false` but have no `config.toml` entry, so the next plain `supabase functions deploy` of any of them turns verification on: bookkeeper-query, friday-cfo-email, hunter-send-briefing, hunter-zoominfo-enrich, send-portal-invite and 16 `quickbooks-*` functions. Adding `verify_jwt = false` entries for them to `config.toml` (no deploy needed) would prevent it.
+
+Also found: `.gitignore` excludes `*.sql`, so files under `docs/rollback/` must be added with `git add -f`. The deal-team scoping rollback linked in §6 had not been committed until this change.
