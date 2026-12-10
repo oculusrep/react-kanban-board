@@ -9,14 +9,17 @@
  * Each line says whose records they are (deals by deal team, others by creator), never record names.
  *
  * Nothing linked: a plain "Delete?" confirm.
- * Something linked: admin / broker_full / va get the list and an "Override — delete anyway" button.
- * broker_lite: the list, and no override (the database refuses it too).
- * Anything that blocks the delete: no override for anyone.
+ * Something linked — the same rule the database enforces (property_delete_scope_guard):
+ *   admin: "Override — delete anyway".
+ *   broker_full / va: Override only if every linked record is in their scope (n_outside = 0 on
+ *     every line); otherwise the list with no Override.
+ *   broker_lite: never (only a property with nothing linked can be deleted).
+ * Anything that prevents the delete: no Override for anyone.
  */
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 
-interface Linked { table_name: string; n: number; on_delete: 'set_null' | 'cascade' | 'restrict'; owners: { who: string; n: number }[] }
+interface Linked { table_name: string; n: number; on_delete: 'set_null' | 'cascade' | 'restrict'; owners: { who: string; n: number }[]; n_outside: number }
 interface Row extends Linked { label: string }
 
 const C = { navy: '#002147', steel: '#4A6B94', slate: '#8FA9C8', warn: '#A27B5C' };
@@ -85,7 +88,13 @@ export default function PropertyDeleteDialog({ propertyId, propertyName, onCance
   const blocking = rows?.filter((r) => r.on_delete === 'restrict') ?? [];
   const linked = (rows?.length ?? 0) > 0;
   const isBrokerLite = role === 'broker_lite';
-  const canDelete = rows !== null && !error && blocking.length === 0 && (!linked || !isBrokerLite);
+  const outside = (rows ?? []).reduce((sum, r) => sum + Number(r.n_outside ?? 0), 0);
+  // Why there is no Override, if there isn't one.
+  const refusal = !linked ? null
+    : isBrokerLite ? "You can't delete this property because things are linked to it. Only a property with nothing linked can be deleted. Ask Mike if it needs to go."
+    : role !== 'admin' && outside > 0 ? "You can't delete this property because some of the linked records belong to someone else. Only Mike can delete it."
+    : null;
+  const canDelete = rows !== null && !error && blocking.length === 0 && refusal === null;
 
   const section = (title: string, list: Row[]) => list.length > 0 && (
     <div className="mt-3">
@@ -124,9 +133,9 @@ export default function PropertyDeleteDialog({ propertyId, propertyName, onCance
 
         {linked && (
           <>
-            {isBrokerLite ? (
+            {refusal ? (
               <p className="mt-3 rounded p-2 text-sm" style={{ border: `1px solid ${C.warn}`, color: C.navy }}>
-                You can't delete this property because things are linked to it. Only a property with nothing linked can be deleted. Ask Mike if it needs to go.
+                {refusal}
               </p>
             ) : (
               <p className="mt-3 rounded p-2 text-sm" style={{ border: `1px solid ${C.warn}`, color: C.navy }}>

@@ -64,14 +64,35 @@ Tested as Greg, with every change rolled back:
 - **Arty:** everything allowed, the same as before.
 
 ## Deleting a property: warning + Override (all roles)
-`PropertyDeleteDialog` (`src/components/property/PropertyDeleteDialog.tsx`) replaces the old confirm boxes on the map and on the property page.
-- It calls `property_linked_records(id)` (migration `20261210114250`). That function is SECURITY DEFINER, so its counts include records the user cannot see. It returns, for every table with a foreign key to property:
-  - the count of linked rows;
-  - what a delete does to them: **blanked out** (set null), **deleted with it** (cascade), or **prevents the delete**;
-  - **whose** they are: deals by deal team, other tables by creator's first name.
+`PropertyDeleteDialog` (`src/components/property/PropertyDeleteDialog.tsx`) replaces the old confirm boxes on the map and on the property page. It is backed by migration `20261210114250` (applied and recorded; rollback in `supabase/rollbacks/20261210114250_property_linked_records_down.sql`).
 
-  It never returns record names.
-- **If nothing is linked:** a plain "Delete?" confirm.
-- **admin, broker_full, va:** see the list and an **Override — delete anyway** button. This is a UI confirmation; the database does not block their deletes.
-- **broker_lite:** sees the list and no Override. The database refuses the delete too.
-- **Anything that prevents the delete** (e.g. a municipal project): no Override for anyone.
+**The dialog.** It calls `property_linked_records(id)`, which is SECURITY DEFINER and so counts rows the user can't see. For every table with a foreign key to property, it returns:
+- the count of linked rows;
+- what a delete does to them;
+- **whose** they are: deals by deal team, others by creator's first name. Record names are never returned.
+- **n_outside**: how many of those rows are outside the caller's scope.
+
+**Who can delete.** The dialog follows the rule below, and the database enforces it with BEFORE DELETE triggers.
+- **admin (Mike):** Override is always available. Only "prevents the delete" items stop him.
+- **broker_full (Arty), va (Noree), testing:** Override only when every linked record is in their scope. Otherwise they get the list, no Override, and the message "some of the linked records belong to someone else. Only Mike can delete it." The trigger `trg_property_delete_scope_guard` refuses that delete in the database, using `property_linked_outside()` (SECURITY DEFINER).
+- **broker_lite (Greg):** can never delete a property that has anything linked (`trg_property_broker_lite_delete_guard`).
+- **No role** (service key, cron): not affected.
+
+**Scope** (from `property_linked_outside`):
+- **Deal:** on one of the caller's deal teams (a label containing their first name, so "Mike & Arty" counts for Arty), or created by them.
+- **Site submit:** the caller's client, created by them, or on a deal of their team.
+- **Other tables with `created_by_id`:** outside scope only if the creator is a known OVIS user other than the caller. Rows with no creator, or a Salesforce-era creator, count as no one's.
+- **Tables without `created_by_id`:** never outside scope.
+- **NULLs on deals and site submits:** count as outside scope.
+
+**What a delete does to linked records** (from the foreign keys as of 2026-12-10):
+- **Deleted along with the property:**
+  - activity
+  - property_activity
+  - property_contact (the contact links; the contacts themselves stay)
+  - property_unit
+  - property_note
+  - note_object_link
+  - dropbox_sync_cache (Dropbox folder links)
+- **Property blanked out (the row stays):** site_submit, deal, comp_property, task, google_places_result.
+- **Prevents the delete, for everyone:** municipal_project.
