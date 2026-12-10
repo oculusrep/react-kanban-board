@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
 import { prepareInsert, prepareUpdate } from "../lib/supabaseHelpers";
 import { BOR_TRANSACTION_TYPE_ID } from "../lib/bor";
+import { fetchSelectableDealTeams } from "../lib/dealTeams";
 import { formatCurrency, formatPercent, formatIntegerPercent } from "../utils/format";
 import FormattedInput from "./FormattedInput";
 import FormattedField from "./shared/FormattedField";
@@ -247,7 +248,7 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
   // Lookups + prefill client/property search boxes
   useEffect(() => {
     supabase.from("deal_stage").select("id, label").then(({ data }) => data && setStageOptions(data));
-    supabase.from("deal_team").select("id, label").then(({ data }) => data && setTeamOptions(data));
+    fetchSelectableDealTeams(deal.deal_team_id).then(setTeamOptions);
     supabase.from("transaction_type").select("id, label").eq("active", true).order("sort_order").then(({ data }) => data && setTransactionTypeOptions(data));
     // Fetch updated_by user name if exists
     if (deal.updated_by_id) {

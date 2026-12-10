@@ -32,3 +32,16 @@ Migration: `supabase/migrations/20261210112121_create_site_submit_here.sql` (app
 ## Known gaps
 - A property created here has no `property_record_type`. Set it in the property slideout if needed.
 - broker_lite cannot INSERT into `property` under the current RLS (the policy covers admin, broker_full, va and testing only). That means the older "Create Property Here" path fails for Greg. This flow works around it only through the RPC.
+
+## broker_lite: properties, site submits, deals (2026-12-10)
+- **Properties:** migration `20261210113456_broker_lite_create_properties.sql` lets broker_lite users:
+  - INSERT any property;
+  - UPDATE properties they created, or properties under a site submit they can see.
+  They still cannot DELETE properties.
+- **Site submits:** unchanged. broker_lite can create site submits only for their own clients (`broker_lite_client_ids()`).
+- **Deals:** the RLS was already correct. A broker_lite user can create a deal only on a team they are on (for Greg, "Greg" or "Mike & Greg"). A deal with no team defaults to their own team (trigger `default_broker_lite_deal_team`).
+- **Deal-team dropdowns:** on the deal form and the Convert to Deal pop-up, these now list only those teams (`src/lib/dealTeams.ts`). Convert to Deal refuses a team carried over from an assignment that the user is not on, with "Pick a deal team you are on".
+- **Not covered for broker_lite:**
+  - commission_split and payment writes (broker_full and up only);
+  - assignment updates during conversion (the link to the assignment is skipped with a warning);
+  - property_unit and property_contact writes.
