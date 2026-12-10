@@ -563,6 +563,448 @@ CREATE POLICY hunter_outreach_draft_internal_all ON public.hunter_outreach_draft
 ALTER VIEW public.v_prospecting_daily_metrics SET (security_invoker = on);
 
 -- ---------------------------------------------------------------------------
+-- 10b. Definer functions and policies that returned data outside the caller's deal
+--      teams (database audit, docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md §6).
+--      Definitions pulled from the live database 2026-12-10.
+-- ---------------------------------------------------------------------------
+
+-- Site submit visibility for one row, mirroring site_submit_select_scoped. Callers
+-- pass the per-statement arrays as initplans so this stays a single index probe.
+CREATE OR REPLACE FUNCTION public.site_submit_visible_to(p_id uuid, p_rv uuid[], p_clients uuid[], p_deals uuid[])
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.site_submit s
+    WHERE s.id = p_id
+      AND (s.id = ANY (p_rv) OR s.client_id = ANY (p_clients) OR s.created_by_id = auth.uid())
+      AND (s.deal_id IS NULL OR s.deal_id = ANY (p_deals)));
+$function$;
+
+-- dropbox_mapping: both SELECT policies were USING (true), so every signed-in user
+-- could read every deal's and site submit's Dropbox folder path (which names the
+-- deal). Scoped brokers now see deal / site_submit mappings only for records they
+-- can see. Other entity types (property, client, contact, comp) stay open, as those
+-- tables are. Non-internal logins (portal) keep their current access: unchanged here,
+-- flagged in the doc.
+DROP POLICY IF EXISTS "Allow authenticated users to read dropbox mappings" ON public.dropbox_mapping;
+DROP POLICY IF EXISTS dropbox_mapping_select_all ON public.dropbox_mapping;
+CREATE POLICY dropbox_mapping_select_scoped ON public.dropbox_mapping FOR SELECT TO authenticated
+  USING (NOT (SELECT public.is_internal_user())
+         OR (SELECT public.deal_scope_unrestricted())
+         OR entity_type NOT IN ('deal', 'site_submit')
+         OR (entity_type = 'deal' AND entity_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+         OR (entity_type = 'site_submit'
+             AND public.site_submit_visible_to(entity_id,
+                   (SELECT public.restricted_visible_site_submit_ids()),
+                   (SELECT public.my_broker_client_ids()),
+                   (SELECT public.visible_deal_ids()))));
+
+-- get_dropbox_folder_path: was SECURITY DEFINER over dropbox_mapping with no check.
+-- Now runs as the caller, so the policy above decides. Body unchanged.
+CREATE OR REPLACE FUNCTION public.get_dropbox_folder_path(p_entity_type text, p_entity_id uuid)
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY INVOKER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT dropbox_folder_path
+  FROM dropbox_mapping
+  WHERE entity_type = p_entity_type
+    AND entity_id = p_entity_id
+  LIMIT 1;
+$function$;
+
+-- package_site_stage: SECURITY DEFINER returned any site submit's stage to any
+-- internal user. Now runs as the caller (site_submit RLS decides). Body unchanged.
+CREATE OR REPLACE FUNCTION public.package_site_stage(p_site_submit_id uuid)
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY INVOKER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT CASE sst.name WHEN 'LOI' THEN 'Negotiating LOI' ELSE sst.name END
+    FROM public.site_submit s
+    JOIN public.submit_stage sst ON sst.id = s.submit_stage_id
+   WHERE s.id = p_site_submit_id
+     AND public.is_internal_user();
+$function$;
+
+-- email_label_rule_proposals (SECURITY DEFINER) returns sender addresses and domains
+-- mined from label corrections across mailboxes. Its guard let any internal user in;
+-- browser sessions now need an unrestricted role (admin, va). Only the last RETURN changed.
+CREATE OR REPLACE FUNCTION public.email_label_rule_proposals_guard()
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public'
+AS $function$
+DECLARE
+  v_claims text := nullif(current_setting('request.jwt.claims', true), '');
+  v_role   text;
+BEGIN
+  IF v_claims IS NULL THEN
+    -- No request context: a direct connection. session_user survives DEFINER.
+    RETURN session_user IN ('postgres', 'supabase_admin', 'service_role');
+  END IF;
+
+  v_role := (v_claims::json ->> 'role');
+  IF v_role = 'service_role' THEN
+    RETURN true;
+  END IF;
+
+  -- A browser session: internal AND not deal-team scoped (admin, va).
+  RETURN public.is_internal_user() AND public.deal_scope_unrestricted();
+END;
+$function$;
+
+-- ---------------------------------------------------------------------------
+-- 10c. Definer RPCs found in the 2026-12-10 function audit
+--   * admin_update_user / admin_delete_user: allowed broker_full, so a broker could rewrite
+--     their own ovis_role to 'admin' and undo every deal-team policy above. admin_update_user
+--     also failed open for a caller with no user row (NULL NOT IN (...) is NULL) and is
+--     executable by anon. Both become admin-only; anon loses EXECUTE.
+--   * set_portal_file_visibility: any internal user could change portal visibility on files of
+--     a deal or site submit outside their scope. Now checked against the caller's scope.
+--   * commitment / commitment_extraction_run policies: scoped like email (see below).
+--   Bodies are the live definitions (pg_get_functiondef, 2026-12-10) with only the marked
+--   checks changed.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_update_user(p_user_id uuid, p_name text DEFAULT NULL::text, p_first_name text DEFAULT NULL::text, p_last_name text DEFAULT NULL::text, p_email text DEFAULT NULL::text, p_ovis_role text DEFAULT NULL::text, p_mobile_phone text DEFAULT NULL::text, p_active boolean DEFAULT NULL::boolean, p_permissions jsonb DEFAULT NULL::jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+DECLARE
+  v_caller_role TEXT;
+  v_result JSONB;
+BEGIN
+  -- Get the caller's role
+  SELECT ovis_role INTO v_caller_role
+  FROM public.user
+  WHERE auth_user_id = auth.uid();
+
+  -- Only allow admins to use this function
+  -- Admin only. The old check also let broker_full through, and a caller with no user row
+  -- (NULL role, including anon) skipped it entirely, since NULL NOT IN (...) is NULL.
+  IF v_caller_role IS DISTINCT FROM 'admin' THEN
+    RAISE EXCEPTION 'Only administrators can update user records';
+  END IF;
+
+  -- Update the user record
+  UPDATE public.user
+  SET
+    name = COALESCE(p_name, name),
+    first_name = COALESCE(p_first_name, first_name),
+    last_name = COALESCE(p_last_name, last_name),
+    email = COALESCE(p_email, email),
+    ovis_role = COALESCE(p_ovis_role, ovis_role),
+    mobile_phone = COALESCE(p_mobile_phone, mobile_phone),
+    active = COALESCE(p_active, active),
+    permissions = CASE
+      WHEN p_permissions IS NOT NULL THEN p_permissions
+      ELSE permissions
+    END,
+    updated_at = NOW()
+  WHERE id = p_user_id;
+
+  SELECT jsonb_build_object(
+    'id', id,
+    'name', name,
+    'email', email,
+    'permissions', permissions,
+    'updated', true
+  ) INTO v_result
+  FROM public.user
+  WHERE id = p_user_id;
+
+  RETURN v_result;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_user(p_user_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+DECLARE
+  v_caller_role text;
+  v_caller_auth uuid := auth.uid();
+  v_user record;
+  r record;
+  n bigint;
+  v_blockers text[] := '{}';
+  v_auth_blockers text[] := '{}';
+  v_auth_action text := 'none';
+BEGIN
+  SELECT ovis_role INTO v_caller_role
+  FROM public.user
+  WHERE auth_user_id = v_caller_auth;
+
+  -- Same gate as admin_update_user, so one role list governs user admin.
+  IF v_caller_role IS DISTINCT FROM 'admin' THEN
+    RAISE EXCEPTION 'Only administrators can delete user records'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT id, auth_user_id, email, name INTO v_user
+  FROM public.user
+  WHERE id = p_user_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User % not found', p_user_id USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_user.auth_user_id IS NOT NULL AND v_user.auth_user_id = v_caller_auth THEN
+    RAISE EXCEPTION 'You cannot delete your own account.' USING ERRCODE = '42501';
+  END IF;
+
+  -- Pre-flight both sides. confdeltype 'a' = NO ACTION, 'r' = RESTRICT; 'n'
+  -- (SET NULL) and 'c' (CASCADE) resolve themselves. Single-column FKs only —
+  -- every FK onto "user".id / auth.users.id is single-column today, and a
+  -- composite one would need its own value mapping rather than a wrong guess.
+  FOR r IN
+    -- DISTINCT: some tables carry duplicate FK constraints on the same
+    -- column (activity.owner_id has two), which would list the same blocker twice.
+    SELECT DISTINCT
+           c.conrelid::regclass::text AS tbl,
+           a.attname::text AS col,
+           c.confrelid::regclass::text AS ref
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.contype = 'f'
+      AND c.confrelid IN ('public.user'::regclass, 'auth.users'::regclass)
+      AND c.confdeltype IN ('a', 'r')
+      AND array_length(c.conkey, 1) = 1
+  LOOP
+    IF r.ref = 'auth.users' AND v_user.auth_user_id IS NULL THEN
+      CONTINUE;
+    END IF;
+
+    EXECUTE format('SELECT count(*) FROM %s WHERE %I = $1', r.tbl, r.col)
+      INTO n
+      USING CASE WHEN r.ref = 'auth.users' THEN v_user.auth_user_id ELSE v_user.id END;
+
+    IF n > 0 THEN
+      IF r.ref = 'auth.users' THEN
+        v_auth_blockers := v_auth_blockers || format('%s.%s (%s)', r.tbl, r.col, n);
+      ELSE
+        v_blockers := v_blockers || format('%s.%s (%s)', r.tbl, r.col, n);
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Business records owned by this user block the delete outright: silently
+  -- reassigning or nulling them is not this function's call to make.
+  IF array_length(v_blockers, 1) > 0 THEN
+    RAISE EXCEPTION 'Cannot delete % — still referenced by: %. Deactivate the user instead, or reassign these records first.',
+      coalesce(v_user.name, v_user.email, p_user_id::text),
+      array_to_string(v_blockers, ', ')
+      USING ERRCODE = '23503';
+  END IF;
+
+  DELETE FROM public.user WHERE id = p_user_id;
+
+  IF v_user.auth_user_id IS NOT NULL THEN
+    IF array_length(v_auth_blockers, 1) IS NULL THEN
+      DELETE FROM auth.users WHERE id = v_user.auth_user_id;
+      v_auth_action := 'deleted';
+    ELSE
+      -- Can't remove the auth row; make it unusable instead. banned_until is
+      -- what GoTrue checks on sign-in, and dropping sessions kills any live one.
+      UPDATE auth.users
+         SET banned_until = 'infinity'::timestamptz,
+             updated_at = now()
+       WHERE id = v_user.auth_user_id;
+      DELETE FROM auth.sessions WHERE user_id = v_user.auth_user_id;
+      v_auth_action := 'disabled';
+    END IF;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'deleted', true,
+    'user_id', p_user_id,
+    'email', v_user.email,
+    'name', v_user.name,
+    'auth_action', v_auth_action,
+    'auth_blockers', to_jsonb(v_auth_blockers)
+  );
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.set_portal_file_visibility(p_dropbox_path text, p_entity_type character varying, p_entity_id uuid, p_is_visible boolean, p_site_submit_id uuid DEFAULT NULL::uuid, p_user_id uuid DEFAULT NULL::uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_id UUID;
+BEGIN
+  IF NOT public.is_internal_user() THEN
+    RAISE EXCEPTION 'not authorized' USING ERRCODE = '42501';
+  END IF;
+
+  -- Deal-team scope: a broker may change portal visibility only on records they can see.
+  IF NOT public.deal_scope_unrestricted() AND (
+       (p_entity_type = 'deal' AND NOT (p_entity_id = ANY (public.visible_deal_ids()::uuid[])))
+    OR (p_entity_type = 'site_submit' AND NOT public.site_submit_visible_to(p_entity_id,
+          public.restricted_visible_site_submit_ids(), public.my_broker_client_ids(), public.visible_deal_ids()))
+    OR (p_site_submit_id IS NOT NULL AND NOT public.site_submit_visible_to(p_site_submit_id,
+          public.restricted_visible_site_submit_ids(), public.my_broker_client_ids(), public.visible_deal_ids()))
+  ) THEN
+    RAISE EXCEPTION 'not found' USING ERRCODE = 'P0002';
+  END IF;
+
+  INSERT INTO portal_file_visibility (
+    dropbox_path,
+    entity_type,
+    entity_id,
+    site_submit_id,
+    is_visible,
+    changed_by_id
+  )
+  VALUES (
+    p_dropbox_path,
+    p_entity_type,
+    p_entity_id,
+    p_site_submit_id,
+    p_is_visible,
+    COALESCE(p_user_id, auth.uid())
+  )
+  ON CONFLICT (entity_type, entity_id, dropbox_path)
+  DO UPDATE SET
+    is_visible = p_is_visible,
+    site_submit_id = COALESCE(p_site_submit_id, portal_file_visibility.site_submit_id),
+    changed_by_id = COALESCE(p_user_id, auth.uid()),
+    updated_at = NOW()
+  RETURNING id INTO v_id;
+
+  RETURN v_id;
+END;
+$function$;
+
+-- commitment / commitment_extraction_run: promises extracted from a mailbox (who owes what, from
+-- email content). Readable by every internal user before; now the same rule as email: the
+-- caller's own mailbox, or a commitment tied to a deal they can see. Admin and VA unchanged.
+DROP POLICY IF EXISTS commitment_select_internal ON public.commitment;
+CREATE POLICY commitment_select_internal ON public.commitment FOR SELECT TO authenticated
+  USING ((SELECT public.is_internal_user()) AND (
+    (SELECT public.deal_scope_unrestricted())
+    OR gmail_connection_id IN (SELECT gc.id FROM public.gmail_connection gc
+                               WHERE gc.user_id = (SELECT public.current_ovis_user_id()))
+    OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])));
+DROP POLICY IF EXISTS cer_select_internal ON public.commitment_extraction_run;
+CREATE POLICY cer_select_internal ON public.commitment_extraction_run FOR SELECT TO authenticated
+  USING ((SELECT public.is_internal_user()) AND (
+    (SELECT public.deal_scope_unrestricted())
+    OR gmail_connection_id IN (SELECT gc.id FROM public.gmail_connection gc
+                               WHERE gc.user_id = (SELECT public.current_ovis_user_id()))));
+
+REVOKE ALL ON FUNCTION public.admin_update_user(uuid, text, text, text, text, text, text, boolean, jsonb) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_delete_user(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_user(uuid, text, text, text, text, text, text, boolean, jsonb) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_delete_user(uuid) TO authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 10d. Deal child tables: the 2026-12-10 sweep (every public relation with a deal_id column,
+-- read as Arty and as Greg) found these still returning rows for deals outside the caller's
+-- teams: critical dates, deal contacts and roles, stage history, gate dates, court events,
+-- Starbucks packages, payout date changes and site submit comments. Rather than rewrite each
+-- table's permissive policies, one RESTRICTIVE policy per table ANDs the deal-team rule onto
+-- whatever those policies allow. Rows with no deal, admin/VA and non-internal (portal) users
+-- pass through unchanged, so portal access is decided by the existing policies alone.
+-- WITH CHECK also accepts a deal on the caller's own team, so a row a trigger writes for a
+-- deal created in the same statement is not refused (see the deal policies in section 2).
+-- Left out on purpose: property_unit (property data, open per the rule), assignment
+-- (client-level; flagged in the doc), activity (non-email activities are already owner-only).
+-- ---------------------------------------------------------------------------
+DROP POLICY IF EXISTS contact_deal_role_deal_team_scope ON public.contact_deal_role;
+CREATE POLICY contact_deal_role_deal_team_scope ON public.contact_deal_role AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS critical_date_deal_team_scope ON public.critical_date;
+CREATE POLICY critical_date_deal_team_scope ON public.critical_date AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS deal_activity_state_deal_team_scope ON public.deal_activity_state;
+CREATE POLICY deal_activity_state_deal_team_scope ON public.deal_activity_state AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS deal_contact_deal_team_scope ON public.deal_contact;
+CREATE POLICY deal_contact_deal_team_scope ON public.deal_contact AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS deal_court_event_deal_team_scope ON public.deal_court_event;
+CREATE POLICY deal_court_event_deal_team_scope ON public.deal_court_event AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS deal_gate_date_deal_team_scope ON public.deal_gate_date;
+CREATE POLICY deal_gate_date_deal_team_scope ON public.deal_gate_date AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS deal_package_deal_team_scope ON public.deal_package;
+CREATE POLICY deal_package_deal_team_scope ON public.deal_package AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS deal_stage_history_deal_team_scope ON public.deal_stage_history;
+CREATE POLICY deal_stage_history_deal_team_scope ON public.deal_stage_history AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS payout_date_change_deal_team_scope ON public.payout_date_change;
+CREATE POLICY payout_date_change_deal_team_scope ON public.payout_date_change AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+DROP POLICY IF EXISTS site_submit_comment_deal_team_scope ON public.site_submit_comment;
+CREATE POLICY site_submit_comment_deal_team_scope ON public.site_submit_comment AS RESTRICTIVE FOR ALL TO authenticated
+  USING (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[]))
+  WITH CHECK (deal_id IS NULL OR NOT (SELECT public.is_internal_user()) OR (SELECT public.deal_scope_unrestricted())
+         OR deal_id = ANY ((SELECT public.visible_deal_ids())::uuid[])
+         OR EXISTS (SELECT 1 FROM public.deal d WHERE d.id = deal_id
+                    AND d.deal_team_id = ANY ((SELECT public.my_deal_team_ids())::uuid[])));
+
+-- ---------------------------------------------------------------------------
 -- 11. Grants: new helper functions are callable by signed-in users only.
 -- ---------------------------------------------------------------------------
 REVOKE ALL ON FUNCTION public.deal_scope_unrestricted() FROM PUBLIC, anon;
@@ -573,6 +1015,7 @@ REVOKE ALL ON FUNCTION public.my_deal_team_ids() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.email_visible_to(uuid, uuid, uuid[]) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.note_visible_to(uuid, uuid[]) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.can_see_deal(uuid) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.site_submit_visible_to(uuid, uuid[], uuid[], uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.deal_scope_unrestricted() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.current_ovis_user_id() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.visible_deal_ids() TO authenticated, service_role;
@@ -581,3 +1024,4 @@ GRANT EXECUTE ON FUNCTION public.my_deal_team_ids() TO authenticated, service_ro
 GRANT EXECUTE ON FUNCTION public.email_visible_to(uuid, uuid, uuid[]) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.note_visible_to(uuid, uuid[]) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.can_see_deal(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.site_submit_visible_to(uuid, uuid[], uuid[], uuid[]) TO authenticated, service_role;

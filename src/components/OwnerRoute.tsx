@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { RedirectHome } from './RouteGuards';
 
 /**
  * Owner-only gate: admin role AND Mike's own auth user. Stricter than AdminRoute so a future admin
@@ -15,15 +16,7 @@ export function useIsOwner() {
 export default function OwnerRoute({ children }: { children: ReactNode }) {
   const { isOwner, loading } = useIsOwner();
   if (loading) return <div className="p-6 text-sm text-gray-500">Loading…</div>;
-  if (!isOwner) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-100">
-        <div className="bg-white p-8 rounded-lg shadow-md max-w-md text-center">
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Access Denied</h2>
-          <p className="text-gray-600">You do not have permission to view this page.</p>
-        </div>
-      </div>
-    );
-  }
+  if (!isOwner) return <RedirectHome />;
+
   return <>{children}</>;
 }

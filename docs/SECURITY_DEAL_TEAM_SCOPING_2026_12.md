@@ -69,6 +69,14 @@ One helper decides scope everywhere: `public.visible_deal_ids()` (NULL = unrestr
 | `v_prospecting_daily_metrics` | `security_invoker = on`. |
 | New helpers | `deal_scope_unrestricted`, `visible_deal_ids`, `my_deal_team_ids`, `my_broker_client_ids`, `current_ovis_user_id`, `email_visible_to`, `note_visible_to`, `can_see_deal`. All are `SECURITY DEFINER`, `EXECUTE` granted to `authenticated` and `service_role` only (verified: anon cannot execute). |
 | Re-pointed | `restricted_visible_deal_ids()` → `visible_deal_ids()`; `restricted_visible_site_submit_ids()` now scopes `broker_full` too. |
+| `dropbox_mapping` (added in the function audit, §4b) | Two `USING (true)` read policies replaced by one: internal scoped users see `deal` / `site_submit` folder mappings only for records they can see. Other entity types, admin/VA and portal users unchanged. |
+| `get_dropbox_folder_path`, `package_site_stage` | Were `SECURITY DEFINER`, so they returned a hidden deal's Dropbox path and a hidden site submit's package stage. Now `SECURITY INVOKER` (bodies unchanged from live), so they answer through RLS. |
+| `email_label_rule_proposals()` | Cross-mailbox label-rule statistics; the guard now requires admin/VA. The Label Rules page is admin-only (§3, frontend). |
+| `admin_update_user`, `admin_delete_user` | **Privilege escalation, pre-existing.** Both allowed `broker_full`, so Arty could set his own `ovis_role` to `admin` and undo every policy here. `admin_update_user` also failed open for a caller with no user row (`NULL NOT IN (...)` is NULL) and was executable by `anon`. Now admin-only, and `anon` has no `EXECUTE`. The only caller is User Management, already behind `AdminRoute`. |
+| `set_portal_file_visibility` | Any internal user could hide or show portal files on any deal or site submit. Now refused (`not found`) outside the caller's scope. |
+| `commitment`, `commitment_extraction_run` | Promises extracted from a mailbox were readable by every internal user (Greg: 455). Now the email rule: own mailbox, or a commitment on a visible deal. Runs: own mailbox only. |
+| Deal child tables: `critical_date`, `deal_contact`, `contact_deal_role`, `deal_stage_history`, `deal_activity_state`, `deal_court_event`, `deal_gate_date`, `deal_package`, `payout_date_change`, `site_submit_comment` | One `RESTRICTIVE` policy each, ANDed onto the existing ones: a row on a deal outside the caller's scope is invisible and unwritable. Rows with no deal, admin/VA and portal users unchanged. |
+| `site_submit_visible_to(...)` | New `SECURITY DEFINER` helper for the `dropbox_mapping` and `set_portal_file_visibility` checks. `EXECUTE` to `authenticated`/`service_role` only. |
 
 ### Edge functions
 
@@ -85,6 +93,7 @@ One helper decides scope everywhere: `public.visible_deal_ids()` (NULL = unrestr
 | `gmail-connect` | Refuses `broker_lite` (403). `broker_full` unchanged. |
 | `gmail-callback` | Re-checks the target user's role and refuses `broker_lite`. |
 | `ovis-knowledge-capture` | Refuses `broker_lite` (403). |
+| `dropbox-proxy` | Scoped callers cannot open or list a folder mapped to a deal or site submit they cannot see (404), and listings of a parent folder drop those children. |
 | `merchant-logo-refresh`, `email-ingestion-alert-dispatch`, `send-portal-comment-alert` | Unchanged: no deal data, or service-only. |
 
 ### ovis-mcp
@@ -100,6 +109,30 @@ One helper decides scope everywhere: `public.visible_deal_ids()` (NULL = unrestr
 | Site Story tools, cash tools | Unchanged (already gated on `can_run_site_story` / admin). |
 
 Tests: 4 new scope tests in `ovis-mcp/voice_triage_test.ts`; 67/67 voice tests and 7/7 site-research tests pass. Deno type-check of every changed function: no new errors (49 pre-existing, unrelated).
+
+### Frontend: route guards
+
+Every screen the menus hide from a role now also refuses its URL, and a refused URL **redirects to the user's home page** (`/mapping` for brokers, `/tasks/queue` for the VA, `/coach-dashboard` for the coach, `/family` for family viewers) instead of showing an "Access Denied" card.
+
+- New `src/components/RouteGuards.tsx`: `homePathFor(role)`, `RedirectHome`, and `PermissionRoute` (opens for admin, a listed role, or any listed permission, the same test the navbar and Reports page use to hide the link).
+- `AdminRoute`, `OwnerRoute`, `GmailRoute`, `MunicipalRoute`, `MapLayersRoute`, `BrokerLiteRoute`, `SiteSubmitDetailRoute` and `PortalRoute` now redirect home when they refuse.
+- Routes that had no guard although their link is hidden:
+
+| Route | Guard (admin always passes) | Hidden from |
+|---|---|---|
+| `/payments` | `can_access_payments_dashboard` | Arty, Greg |
+| `/reports/deal-reconciliation`, `/payment-reconciliation`, `/deal-compare`, `/deal-compare-salesforce` | the matching `can_view_*` report permission | Arty, Greg |
+| `/reports/property-data-quality` | `can_view_property_data_quality` | Greg |
+| `/reports/assignments`, `/reports/site-submit-dashboard` | report permission added to the existing broker_lite check | Greg |
+| `/reports/rob-report`, `/goal-dashboard`, `/mike-is-owed`, `/unpaid-referral-fees`, `/velocity-analytics`, `/historical-velocity`, `/prospecting-scorecard` | matching report permission | Arty, Greg |
+| `/reports/arty-draw` | `can_view_arty_draw_report` | Greg (Arty has it) |
+| `/site-analysis` | `can_view_site_analysis` | Greg |
+| `/triage` | admin or VA (Mike's mailbox triage; no menu link) | Arty, Greg |
+| `/admin/label-rules` | admin (was Gmail permission; its RPC is admin/VA now). The link on Gmail settings is admin-only too. | Arty, Greg |
+| `/family` | admin or `family_viewer` (its data call was already refused server-side) | Arty, Greg |
+| `/search-test`, `/search-debug`, `/mapping-old`, `/typography-test` | admin (developer pages with no link) | Arty, Greg |
+
+Left open on purpose because the menu shows them to every internal user: `/reports` (the page filters its own cards), `/reports/rob-report-2025`, `/reports/starbucks-target-areas`, `/kpi-dashboard`, `/coach-dashboard`, `/notes-debug`, `/deal-docs`, `/listings/review`, `/contacts/suggested`. Their data comes through the scoped policies above.
 
 ---
 
@@ -155,6 +188,84 @@ Rows affected by each write check (all rolled back):
 - **Greg** loses Intel, research threads and Hunter drafts (0). His emails drop from 16,919 to 66.
 - **Timing as Arty:** a typical paged contact-email query takes 28 ms. Unpaged full-table counts take 0.5–1.1 s for emails and activity (40k rows), so prefer paged queries.
 
+### 4b. Function, view and table audit (added 2026-12-10)
+
+**Views and materialized views.** Every view in `public` readable by `authenticated` runs `security_invoker` except: `v_prospecting_daily_metrics` (fixed above), `restaurant_latest_trends` (materialized; restaurant sales data, no deal data), and PostGIS's `geography_columns` / `geometry_columns`. Views built on `deal` (`deal_current_stage_info`, `deal_forecasting_summary`, `v_contact_deal_roles`) follow the caller's RLS; the sweep below confirms they return nothing outside scope.
+
+**Functions.** 121 `SECURITY DEFINER` functions are executable by `authenticated`. Each one the frontend calls, and each that touches deal-scoped tables, was read from the live definition:
+
+| Function | Finding | Action |
+|---|---|---|
+| `admin_update_user`, `admin_delete_user` | broker_full could change any user's role and permissions, including their own to admin; `admin_update_user` open to anon with no user row | **Fixed**: admin-only, anon revoked |
+| `get_dropbox_folder_path`, `package_site_stage` | Returned data for hidden deals / site submits | **Fixed**: invoker |
+| `email_label_rule_proposals` | Cross-mailbox statistics for any internal user | **Fixed**: admin/VA |
+| `set_portal_file_visibility` | Writes on any deal / site submit | **Fixed**: scope check |
+| `set_payout_dates`, `approve_payout_date_proposals` | Already admin-only | none |
+| `research_distance_check`, `create_sweep_with_chunks`, `set_queue_order`, `set_task_queue_order`, `resume_package`, `set_package_slide_done` | Own permission or owner checks; no deal data returned | none |
+| `client_real_estate_managers` | Contacts only (open by rule) | none |
+| `get_research_coverage`, `site_pipeline_matrix` | Market-research data; return no deal rows (0 rows for a hidden site submit) | flagged only |
+| `pause_package`, `record_portal_site_submit_view` | Writes only; `pause_package` lets any internal user pause any package; `record_portal_site_submit_view` trusts its `p_user_id` | flagged (§7) |
+
+**Table sweep.** As Arty and as Greg, every relation in `public` with a `deal_id` column that `authenticated` can read was counted for rows on deals outside the person's scope. Before → after:
+
+| Relation | Arty before | Arty after | Greg before | Greg after |
+|---|--:|--:|--:|--:|
+| `critical_date` | 6593 | 0 | 7795 | 0 |
+| `deal_contact` | 512 | 0 | 915 | 0 |
+| `deal_stage_history` | 581 | 0 | 765 | 0 |
+| `deal_current_stage_info` (view) | 578 | 0 | 0 | 0 |
+| `note_object_link` | 289 | 0 | 327 | 0 |
+| `payment` | 210 | 0 | 326 | 0 |
+| `invoice_aging` | 184 | 0 | 0 | 0 |
+| `deal_court_event` | 2 | 0 | 127 | 0 |
+| `contact_deal_role` | 9 | 0 | 124 | 0 |
+| `deal_activity_state` | 2 | 0 | 113 | 0 |
+| `task` | 6 | 0 | 103 | 0 |
+| `commitment` | 1 | 0 | 89 | 0 |
+| `deal_documents` / `deal_doc_audit` / `deal_milestones` | 67 / 19 / 0 | 0 | 274 / 27 / 37 | 0 |
+| `commission_split` | 52 | 0 | 227 | 0 |
+| `site_submit` | 45 | 0 | 0 | 0 |
+| `deal_package` / `deal_gate_date` | 0 / 0 | 0 | 22 / 6 | 0 |
+| `payout_date_change` | 10 | 0 | 20 | 0 |
+| `deal_forecasting_summary` (view) | 22 | 0 | 0 | 0 |
+| `site_submit_comment` | 3 | 0 | 2 | 0 |
+| `document_handoff` / `_history` | 2 / 2 | 0 | 0 | 0 |
+| `activity` | 342 | 243 | 3764 | 27 |
+| `property_unit` | 3 | 3 | 4 | 4 |
+| `assignment` | 0 | 0 | 31 | 31 |
+
+What remains, and why it is allowed:
+- **`activity`**: every remaining row is an email activity whose email the person may read (Arty: all in his own mailbox or linked to one of his deals; Greg: all 27 are emails also linked to one of his deals). The activity row names the other deal's id, but that deal stays unreadable. Non-email activities on other deals: 0 for both.
+- **`property_unit`**: property data, open by the rule.
+- **`assignment`** (Greg, 31): assignments are client-level records whose optional `deal_id` points at another team's deal. Greg's role cannot open assignment pages. Flagged in §7.
+
+**RPC calls as each user (after):**
+
+| Call | Mike | Arty | Greg |
+|---|---|---|---|
+| `dropbox_mapping` rows (out-of-scope deal mappings) | 3171 (–) | 3056 (0; was 115) | 2884 (0; was 269) |
+| `get_dropbox_folder_path` on a Mike-team deal | path | null (was path) | null (was path) |
+| `package_site_stage` on a Mike-team site submit | null | null | null |
+| `email_label_rule_proposals()` | works | refused | refused |
+| Commitments / extraction runs | 455 / 20 | 195 / 0 (was 455 / 20) | 0 / 0 (was 455 / 20) |
+| `admin_update_user(self)` | allowed | **refused (was allowed)** | refused |
+| `set_portal_file_visibility` on a Mike-team deal | allowed | refused (was allowed) | refused (was allowed) |
+| `get_research_coverage` on a hidden site submit | 0 rows | 0 rows | 0 rows |
+
+The main before/after table above was re-run with all of this applied: every count and write result is unchanged, except that Mike's email count read 33,588 instead of 33,587 because a new email arrived between runs.
+
+### 4c. Direct URL checks (route guards)
+
+How it was run: the real router and guards in Chromium (Playwright against the Vite dev server), with only `useAuth` and `usePermissions` stubbed to return each person's live role plus user overrides read from production (`role.permissions || user.permissions`). Every request outside the dev server was refused, so only the guards decided. This tests the screens, not the data: the data rules are verified by the database runs above. A first pass mis-stubbed one import and gave a false failure on Greg's Master Pipeline; corrected and re-run.
+
+| User | Hidden URLs typed | Redirected to `/mapping` | URLs that should open | Opened |
+|---|--:|--:|--:|--:|
+| Greg (broker_lite + Master Pipeline override) | 62 | 62 | 11 | 11 |
+| Arty (broker_full + Site Analysis, Starbucks layer, Arty Draw overrides) | 42 | 42 | 14 | 14 |
+| Mike (admin, owner) | — | — | 73 (all of the above) | 73 |
+
+Greg's hidden list covers every route in the router he should not reach: the admin, finance, owner, Hunter and portal-admin pages; the Gmail pages (`/admin/gmail`, agent rules, label rules, email review, flagged emails); tasks, tours, assignments, Starbucks board/pipeline/packages and site-submit dashboard (his role has these off); every permission-gated report; `/payments`, `/triage`, `/site-analysis`, `/family`, `/portal/map` and the developer pages. Greg's Master Pipeline opens (his override); Arty's Arty Draw report and Site Analysis open (his overrides).
+
 ---
 
 ## 5. UI check
@@ -180,7 +291,7 @@ Read-only code review of `src/` against the migration (a separate review pass), 
 | Low | `DealDetailsSlideout.tsx:86-99` | "Error loading deal" if opened on a hidden deal; every caller is a report row built from visible data. |
 | Cosmetic | `useStarbucksBoard.ts:122-131` | A card whose deal is hidden falls back to the site-submit stage column. |
 | Cosmetic | `SiteStoryPanel.tsx` | For broker_lite, research threads read empty. Only matters if broker_lite is ever given `can_run_site_story`. |
-| Misleading totals | GoalDashboard2026, RobReport, CashflowDashboard | These now total only the viewer's own deals, with no label saying so. They are behind coach/admin routes, so brokers don't reach them today. |
+| Misleading totals | GoalDashboard2026, RobReport, CashflowDashboard | These would total only the viewer's own deals, with no label saying so. Their routes now require `can_view_goal_dashboard` / `can_view_rob_report` / admin, so brokers cannot reach them (§4c). |
 
 **Checked and safe:** Master Pipeline; deal tabs (commission, payments, contacts, notes, activity, documents); note links; contact, client and property sidebars and timelines; activity lists; EmailDetailModal when the email itself is hidden; tasks and task slideouts; tours; map pins and site-submit layer; triage and date review; master search; Hunter pages (admin-only route); payment reports using `deal!inner`.
 
@@ -190,9 +301,9 @@ Read-only code review of `src/` against the migration (a separate review pass), 
 
 1. Apply the migration with psql `--single-transaction` and record it in `supabase_migrations.schema_migrations` (CLAUDE.md).
 2. **Then** deploy the changed edge functions: `_shared/caller-auth.ts` calls `visible_deal_ids()`, so a function deployed before the migration would refuse every internal user (it fails closed).
-   - Functions: ovis-knowledge-capture, deal-docs, deal-synopsis, portal-synopsis, send-portal-digest, commitment-action, extract-commitments, gmail-sync, email-triage, backfill-attachments, backfill-gmail-labels, label-canary, label-inbox, label-watcher, property-email-filter, get-attachment, gmail-connect, gmail-callback, ovis-mcp.
+   - Functions: dropbox-proxy, ovis-knowledge-capture, deal-docs, deal-synopsis, portal-synopsis, send-portal-digest, commitment-action, extract-commitments, gmail-sync, email-triage, backfill-attachments, backfill-gmail-labels, label-canary, label-inbox, label-watcher, property-email-filter, get-attachment, gmail-connect, gmail-callback, ovis-mcp.
    - Also every other function importing `_shared/caller-auth.ts`: email-ingestion-alert-dispatch, merchant-logo-refresh, send-portal-comment-alert.
-3. Merge to `main` for the frontend (`KnowledgeCaptureLauncher.tsx` hides the Intel launcher for broker_lite).
+3. Merge to `main` for the frontend: route guards (`RouteGuards.tsx` and the guard components), the admin-only Label Rules link, and the hidden Intel launcher for broker_lite. The frontend can ship before or after the migration; the guards do not depend on it.
 
 ## 7. Known gaps, flagged and not fixed
 
@@ -201,3 +312,9 @@ Read-only code review of `src/` against the migration (a separate review pass), 
 - **`gmail-callback` trusts an unsigned, base64 `state`** carrying `user_id`. Anyone who completes Google OAuth could attach a mailbox to another OVIS user id. The new role check blocks `broker_lite` targets only. This was pre-existing; signing the state is the fix.
 - **Contacts, properties and clients stay open** (as instructed). Their pages still list everything, but any deal, payment or email shown on them now goes through the scoped policies; embedded `deal:deal_id(...)` joins return null for hidden deals.
 - **The client-level "Chinese wall"** from BROKER_LIMITED_ROLE_SPEC is still not built.
+- **`PortalRoute` uses stale role names** (`broker_limited`, `assistant`). broker_lite has `can_access_client_portal` on, so Greg sees "Client Portal" in the menu, but the route refuses him (now by redirecting home). Decide whether broker_lite should get the portal; not changed here.
+- **Gmail sub-pages stay open to broker_full** (`/admin/agent-rules`, `/admin/email-review`, `/admin/flagged-emails`): their email data is now scoped by RLS, but agent rules are shared configuration that Arty can edit.
+- **`assignment.deal_id`**: Greg can read 31 assignments that point at other teams' deals. Assignments are client-level and his role cannot open them; scoping them by deal would hide client work from brokers who share the client.
+- **`pause_package`** lets any internal user pause any Starbucks package, and **`record_portal_site_submit_view`** trusts its `p_user_id` argument. Writes only; no data returned.
+- **Portal and other non-internal users keep unrestricted `dropbox_mapping` reads** (pre-existing; the new policy only narrows internal brokers).
+- **`get_research_coverage` and `site_pipeline_matrix`** are definer functions over market-research data. They return no deal data; left as is.
