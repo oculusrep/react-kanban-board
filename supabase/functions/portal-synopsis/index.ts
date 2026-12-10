@@ -21,7 +21,7 @@
  */
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, userClient } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -122,8 +122,11 @@ serve(async (req) => {
   };
   const submits: SS[] = [];
   const PAGE = 1000;
+  // A deal-team-scoped caller selects through RLS, so ids or a client outside their
+  // scope simply return nothing (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md).
+  const reader = caller.kind === 'internal_user' && caller.dealScope !== null ? userClient(caller) : supabase;
   for (let from = 0; ; from += PAGE) {
-    let q = supabase
+    let q = reader
       .from('site_submit')
       .select('id, site_submit_name, portal_synopsis_source, property:property_id (property_name, address, city)')
       .order('id')

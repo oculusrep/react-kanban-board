@@ -32,7 +32,7 @@ import {
   getMessageLabelIds,
   fetchGmailAttachment,
 } from '../_shared/gmail.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, denyAdminOnly, isAdminCaller } from '../_shared/caller-auth.ts';
 import { PERSONAL_SENDER_ADDRESSES, matchesPersonalDomain } from '../_shared/tier1.ts';
 import { LABEL, decide, ruleFor, type LabelRule } from '../_shared/labelDecide.ts';
 import {
@@ -104,6 +104,8 @@ serve(async (req) => {
 
   const caller = await authorizeCaller(req, { allowService: true, allowInternalUser: true }, corsHeaders);
   if (caller instanceof Response) return caller;
+  // Mailbox maintenance across every connected mailbox: cron/service or admin only.
+  if (!isAdminCaller(caller)) return denyAdminOnly(corsHeaders);
 
   let body: any = {};
   try { body = await req.json(); } catch { /* empty body = one tick */ }

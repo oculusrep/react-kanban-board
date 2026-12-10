@@ -16,7 +16,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendEmail, refreshAccessToken, isTokenExpired } from '../_shared/gmail.ts';
 import { renderDigestEmail, DigestActivityItem } from '../_shared/portalEmailTemplates.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, userClient } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -55,6 +55,28 @@ serve(async (req) => {
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
+
+    // Deal-team scope (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md): a scoped broker
+    // sends only from their own mailbox, and only about site submits they can see.
+    const scoped = caller.kind === 'internal_user' && caller.dealScope !== null;
+    let visibleSubmitIds: Set<string> | null = null;
+    if (scoped) {
+      if (brokerUserId !== caller.userId) {
+        return jsonResponse({ success: false, error: 'You can only send a digest from your own mailbox' }, 403);
+      }
+      const asUser = userClient(caller);
+      visibleSubmitIds = new Set();
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await asUser.from('site_submit').select('id')
+          .eq('client_id', clientId).order('id').range(from, from + 999);
+        if (error) throw error;
+        for (const r of data ?? []) visibleSubmitIds.add(r.id as string);
+        if (!data || data.length < 1000) break;
+      }
+      if (siteSubmitId && !visibleSubmitIds.has(siteSubmitId)) {
+        return jsonResponse({ success: false, error: 'Site submit not found' }, 404);
+      }
+    }
 
     // 1. Look up broker info + auth_user_id for gmail_connection lookup
     const { data: brokerRow, error: brokerError } = await supabase
@@ -137,8 +159,11 @@ serve(async (req) => {
 
     if (scope === 'site_submit') activityQuery = activityQuery.eq('site_submit_id', siteSubmitId);
 
-    const { data: activities, error: activityError } = await activityQuery;
+    const { data: rawActivities, error: activityError } = await activityQuery;
     if (activityError) throw activityError;
+    const activities = visibleSubmitIds
+      ? (rawActivities ?? []).filter((a: any) => visibleSubmitIds!.has(a.site_submit_id))
+      : rawActivities;
 
     if (!activities || activities.length === 0) {
       return jsonResponse({ success: false, error: 'No new activity in selected window' }, 200);

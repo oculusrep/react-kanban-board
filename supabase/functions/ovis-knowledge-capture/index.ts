@@ -121,6 +121,11 @@ serve(async (req: Request) => {
   if (!isInternal) {
     return jsonResponse({ error: 'forbidden', detail: 'internal users only' }, 403);
   }
+  // broker_lite has no Intel access (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md).
+  const { data: role } = await userClient.rpc('get_user_role');
+  if (role === 'broker_lite') {
+    return jsonResponse({ error: 'forbidden', detail: 'Intel is not available for your role' }, 403);
+  }
 
   try {
     const action = body.action;

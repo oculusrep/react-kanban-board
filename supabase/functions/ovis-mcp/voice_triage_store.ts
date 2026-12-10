@@ -280,6 +280,17 @@ export function supabaseStore(db: SupabaseClient): TriageStore {
       return (res.data as any) ?? null;
     },
 
+    async intelDealLinks(entryIds) {
+      const out = new Map<string, string[]>();
+      if (!entryIds.length) return out;
+      const { data, error } = await db.from('knowledge_entry_link')
+        .select('entry_id, object_id').eq('object_type', 'deal').in('entry_id', entryIds);
+      if (error) throw new Error(`intel deal links: ${error.message}`);
+      for (const r of (data ?? []) as { entry_id: string; object_id: string }[]) {
+        out.set(r.entry_id, [...(out.get(r.entry_id) ?? []), r.object_id]);
+      }
+      return out;
+    },
     async searchIntel(query, limit) {
       // The Ask tab's own RPC, called with no embedding: p_embedding NULL turns
       // off the vector arm and leaves words, tags and linked record names. The

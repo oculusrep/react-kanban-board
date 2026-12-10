@@ -18,7 +18,7 @@ import {
   isTokenExpired,
   GmailConnection,
 } from '../_shared/gmail.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, denyAdminOnly, isAdminCaller } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -122,6 +122,8 @@ serve(async (req) => {
   // the internal /admin/email-review page. Its response echoes email subjects.
   const caller = await authorizeCaller(req, { allowService: true, allowInternalUser: true }, corsHeaders);
   if (caller instanceof Response) return caller;
+  // Triage works on the owner's mailbox and links emails to any deal: admin only.
+  if (!isAdminCaller(caller)) return denyAdminOnly(corsHeaders);
 
   const startTime = Date.now();
   const results: TriageResult[] = [];

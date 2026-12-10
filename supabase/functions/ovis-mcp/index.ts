@@ -65,6 +65,7 @@ import {
   type Ctx, type InvokeFn,
 } from './voice_triage.ts';
 import { supabaseStore } from './voice_triage_store.ts';
+import { callerAccess } from './deal_scope.ts';
 import { CASH_TOOLS, toolGetCashPosition } from './cash_position.ts';
 import { OWNER_CASH_TOOLS, toolGetOwnerCash, toolGetWeeklyCashCheck } from './owner_cash.ts';
 import { BUDGET_COPY_TOOLS, toolCopyBudgetYear } from './budget_copy.ts';
@@ -652,7 +653,12 @@ async function voiceCtx(caller: Caller): Promise<Ctx> {
     caller.kind === 'user' ? caller.bearer : null,
     Deno.env.get('OVIS_MCP_OWNER_EMAIL') ?? DEFAULT_OWNER_EMAIL,
   );
-  return { store, invoke: invokeFunction, scope, now: () => new Date() };
+  // Deal-team scope, asked of the database AS the OAuth caller (deal_scope.ts).
+  const access = await callerAccess(
+    caller.kind === 'user' ? { kind: 'user', bearer: caller.bearer } : { kind: 'static' },
+    SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!,
+  );
+  return { store, invoke: invokeFunction, scope, now: () => new Date(), access };
 }
 
 const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unknown>> = {

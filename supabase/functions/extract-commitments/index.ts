@@ -37,7 +37,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 import Anthropic from 'npm:@anthropic-ai/sdk@0.124.0';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, isAdminCaller, ownConnectionIds } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -351,9 +351,15 @@ serve(async (req) => {
   };
 
   try {
-    const { data: conns } = await supabase
+    const { data: allConns } = await supabase
       .from('gmail_connection')
       .select('id, google_email, user:user_id (first_name, last_name, name)');
+    // Non-admins extract from (and are shown) only their own mailbox.
+    let conns = allConns;
+    if (caller.kind === 'internal_user' && !isAdminCaller(caller)) {
+      const own = new Set(await ownConnectionIds(supabase, caller));
+      conns = (allConns ?? []).filter((c: any) => own.has(String(c.id)));
+    }
     const chosen = (conns ?? []).find((c: any) =>
       (connectionId && c.id === connectionId) ||
       (connectionEmail && String(c.google_email).toLowerCase() === connectionEmail));

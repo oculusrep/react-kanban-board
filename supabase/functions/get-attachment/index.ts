@@ -107,12 +107,17 @@ serve(async (req) => {
     // Asked of the database AS THE CALLER: if emails' RLS returns the row they
     // can see the email, so they can have its attachment. No policy logic is
     // re-implemented here, so the two can never drift apart.
+    // Since 20261210070026 both policies apply the deal-team rule: a scoped broker
+    // sees an email (and its attachments) only from their own Gmail or when it is
+    // linked to a deal on their teams (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md).
+    // The attachment row is checked too, so neither policy alone can let it through.
     const emailId = (attachment as any).email_id;
-    const { data: visible, error: visibleErr } = await userClient
-      .from('emails')
-      .select('id')
-      .eq('id', emailId)
-      .maybeSingle();
+    const [{ data: visibleEmail, error: emailErr }, { data: visibleAttachment, error: attErr }] = await Promise.all([
+      userClient.from('emails').select('id').eq('id', emailId).maybeSingle(),
+      userClient.from('email_attachments').select('id').eq('id', attachmentId).maybeSingle(),
+    ]);
+    const visibleErr = emailErr ?? attErr;
+    const visible = visibleEmail && visibleAttachment;
     if (visibleErr) {
       console.error('[get-attachment] visibility check failed:', visibleErr.message);
       return new Response(

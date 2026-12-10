@@ -157,6 +157,8 @@ export interface TriageStore {
   /** Mail in any of these threads strictly after an instant, oldest first. */
   mailAfter(threadIds: string[], afterIso: string): Promise<ThreadMail[]>;
 
+  /** Deal ids each Intel entry is linked to (knowledge_entry_link, object_type 'deal'). Optional for fakes. */
+  intelDealLinks?(entryIds: string[]): Promise<Map<string, string[]>>;
   /** Intel (knowledge_entry) search — the existing intel_search RPC, unchanged. */
   searchIntel(query: string, limit: number): Promise<IntelHit[]>;
 
@@ -176,6 +178,22 @@ export interface Ctx {
   invoke: InvokeFn;
   scope: Scope;
   now: () => Date;
+  /**
+   * Deal-team scope of the caller (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md).
+   * undefined or deals === null = unrestricted (admin, va, static token).
+   */
+  access?: { deals: Set<string> | null; role: string | null };
+}
+
+/** May this caller touch this deal? */
+function dealInScope(ctx: Ctx, dealId: string | null | undefined): boolean {
+  const deals = ctx.access?.deals ?? null;
+  return deals === null || (!!dealId && deals.has(dealId));
+}
+
+/** Same words as a missing deal, so an out-of-scope deal is not confirmed to exist. */
+function assertDealInScope(ctx: Ctx, dealId: string): void {
+  if (!dealInScope(ctx, dealId)) throw new ToolFailure('no deal with that id — find_deal first');
 }
 
 export class ToolFailure extends Error {}
@@ -675,7 +693,9 @@ export async function getTriageList(args: any, ctx: Ctx) {
         : (email ?? 'unknown'),
       sender_email: email,
       subject: x.mail?.subject ?? null,
-      deal: x.row.deal_id ? { deal_id: x.row.deal_id, deal_name: x.row.deal?.deal_name ?? null } : null,
+      deal: x.row.deal_id && dealInScope(ctx, x.row.deal_id)
+        ? { deal_id: x.row.deal_id, deal_name: x.row.deal?.deal_name ?? null }
+        : null,
       age_days: days,
       age: ageText(days),
       last_message_at: etStamp(x.mail?.received_at ?? null),
@@ -734,7 +754,7 @@ export async function triageAction(args: any, ctx: Ctx) {
 export async function findDeal(args: any, ctx: Ctx) {
   const q = String(args?.query ?? '').trim();
   if (q.length < 2) throw new ToolFailure('query must be at least 2 characters');
-  const matches = await ctx.store.searchDeals(q);
+  const matches = (await ctx.store.searchDeals(q)).filter((m) => dealInScope(ctx, m.deal_id));
   return {
     query: q,
     count: matches.length,
@@ -773,6 +793,7 @@ export async function createContact(args: any, ctx: Ctx) {
   const dealId = String(args?.deal_id ?? '').trim() || null;
 
   return await audited(ctx, 'create_contact', { first_name: first, last_name: last, email: email || null, deal_id: dealId }, async () => {
+    if (dealId) assertDealInScope(ctx, dealId);
     if (!first && !last) throw new ToolFailure('first_name or last_name is required');
     if (email && !isSingleAddress(email)) throw new ToolFailure(`"${email}" is not a single email address`);
     // Prefill from the owner's own mail, then let the spoken values win: the
@@ -839,6 +860,7 @@ export async function logDealNote(args: any, ctx: Ctx) {
 
   return await audited(ctx, 'log_deal_note', { deal_id: dealId || null, chars: text.length }, async () => {
     if (!dealId) throw new ToolFailure('deal_id is required');
+    assertDealInScope(ctx, dealId);
     const note = composeNote(text, ctx.now(), args?.title);
     const deal = await ctx.store.dealById(dealId);
     if (!deal) throw new ToolFailure('no deal with that id — find_deal first');
@@ -857,6 +879,7 @@ export async function updateDeal(args: any, ctx: Ctx) {
   return await audited(ctx, 'update_deal', { deal_id: dealId || null, fields: args?.fields }, async () => {
     if (!dealId) throw new ToolFailure('deal_id is required');
     const built = buildDealPatch(args?.fields);
+    assertDealInScope(ctx, dealId);
     const before = await ctx.store.dealById(dealId);
     if (!before) throw new ToolFailure('no deal with that id — find_deal first');
 
@@ -1028,6 +1051,7 @@ export async function logIntelNote(args: any, ctx: Ctx) {
     tags,
     source: args?.source ?? null,
   }, async () => {
+    if (ctx.access?.role === 'broker_lite') throw new ToolFailure('Intel is not available for your role');
     const composed = composeIntelNote(args?.title, args?.note, args?.source);
     if (ctx.scope.caller !== 'user' || !ctx.scope.bearer) {
       throw new ToolFailure(
@@ -1077,7 +1101,13 @@ export async function findIntelNote(args: any, ctx: Ctx) {
   const asked = Number(args?.limit);
   const limit = Number.isFinite(asked) ? Math.min(30, Math.max(1, Math.trunc(asked))) : 8;
 
-  const hits = await ctx.store.searchIntel(query, limit);
+  if (ctx.access?.role === 'broker_lite') throw new ToolFailure('Intel is not available for your role');
+  let hits = await ctx.store.searchIntel(query, limit);
+  // A scoped caller does not get notes filed against another team's deal.
+  if ((ctx.access?.deals ?? null) !== null && hits.length && ctx.store.intelDealLinks) {
+    const links = await ctx.store.intelDealLinks([...new Set(hits.map((h) => h.entry_id))]);
+    hits = hits.filter((h) => (links.get(h.entry_id) ?? []).every((d) => dealInScope(ctx, d)));
+  }
   const results = hits.map((h) => ({
     entry_id: h.entry_id,
     kind: h.source_kind === 'file' ? 'file' : 'note',

@@ -14,6 +14,7 @@
  * Reads use the service client after the server's internal-user gate (same as the
  * other read tools); the approval re-checks is_admin() AS an OAuth caller.
  */
+import { callerAccess } from './deal_scope.ts';
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 
 type Caller = { kind: 'static' } | { kind: 'user'; authUserId: string; bearer: string };
@@ -123,7 +124,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 async function resolveDeal(ctx: DealDocsCtx, deal: unknown): Promise<{ id: string; deal_name: string; stage: string | null; client: string | null }> {
   if (typeof deal !== 'string' || deal.trim().length < 2) throw ctx.fail('deal is required (UUID or name).');
-  const q = ctx.service.from('deal').select('id, deal_name, deal_stage:stage_id(label), client:client_id(client_name)');
+  // Deal-team scope: a scoped caller only ever resolves deals on their teams.
+  const access = await callerAccess(ctx.caller as any, ctx.supabaseUrl, ctx.anonKey);
+  // Scoped callers look the deal up AS themselves, so RLS returns only their deals.
+  const q = (access.asUser ?? ctx.service).from('deal').select('id, deal_name, deal_stage:stage_id(label), client:client_id(client_name)');
   const { data, error } = UUID_RE.test(deal.trim())
     ? await q.eq('id', deal.trim())
     : await q.ilike('deal_name', `%${deal.trim().replace(/[%_]/g, '')}%`).limit(10);
@@ -213,7 +217,10 @@ async function getDealMilestones(args: any, ctx: DealDocsCtx) {
 async function listDocAudit(args: any, ctx: DealDocsCtx) {
   const statuses: string[] = Array.isArray(args?.status) && args.status.length ? args.status : ['RED', 'YELLOW'];
   const limit = Math.min(Math.max(Number(args?.limit) || 25, 1), 100);
-  const { data: rows, error } = await ctx.service.from('deal_doc_audit')
+  const access = await callerAccess(ctx.caller as any, ctx.supabaseUrl, ctx.anonKey);
+  if (access.deals !== null && access.deals.size === 0) return { statuses, count: 0, total_expected_on_red: 0, deals: [] };
+  // deal_doc_audit's RLS applies the deal-team rule for a scoped caller.
+  const { data: rows, error } = await (access.asUser ?? ctx.service).from('deal_doc_audit')
     .select('deal_id, status, summary, missing, review, scanned_at, payout_basis, deal:deal_id(deal_name, deal_stage:stage_id(label), client:client_id(client_name))')
     .in('status', statuses);
   if (error) throw ctx.fail(`Audit lookup failed: ${error.message}`);

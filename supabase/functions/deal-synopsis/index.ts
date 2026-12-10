@@ -16,7 +16,7 @@ import {
   generateDealSynopsis,
   ActivityForSynopsis,
 } from '../_shared/gemini.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, canSeeDeal, denyDeal, isUnscoped } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -71,6 +71,9 @@ serve(async (req) => {
       // No body - process all active deals
     }
 
+    // Deal-team scope (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md).
+    if (dealId && !canSeeDeal(caller, dealId)) return denyDeal(corsHeaders);
+
     // Fetch deals to process
     let dealsQuery = supabase
       .from('deal')
@@ -82,6 +85,10 @@ serve(async (req) => {
         .from('deal')
         .select('id, name')
         .eq('id', dealId);
+    }
+
+    if (!dealId && !isUnscoped(caller) && caller.kind === 'internal_user') {
+      dealsQuery = dealsQuery.in('id', [...(caller.dealScope ?? [])]);
     }
 
     const { data: deals, error: dealsError } = await dealsQuery.limit(50);

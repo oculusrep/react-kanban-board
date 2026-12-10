@@ -135,6 +135,15 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    // Same role gate as gmail-connect: the state parameter is client-visible, so
+    // re-check the target user here rather than trusting that connect ran.
+    const { data: stateUser } = await supabase
+      .from('user').select('ovis_role').eq('id', stateData.user_id).maybeSingle();
+    if (!stateUser || stateUser.ovis_role === 'broker_lite') {
+      console.warn(`Gmail connect refused for user ${stateData.user_id} (role ${stateUser?.ovis_role ?? 'none'})`);
+      return Response.redirect(`${FRONTEND_ERROR_URL}&message=not_allowed`);
+    }
+
     // Check if this Gmail is already connected to another user
     const { data: existingGmail } = await supabase
       .from('gmail_connection')

@@ -17,6 +17,9 @@ const corsHeaders = {
 const GOOGLE_CLIENT_ID = Deno.env.get('GOOGLE_CLIENT_ID')!;
 const GOOGLE_REDIRECT_URI = Deno.env.get('GOOGLE_REDIRECT_URI')!;
 
+/** Roles that may not connect a Gmail mailbox. gmail-callback checks the same list. */
+const GMAIL_BLOCKED_ROLES = new Set(['broker_lite']);
+
 // Gmail scopes needed
 // gmail.modify includes read + ability to add/remove labels
 // gmail.send allows sending emails on behalf of the user
@@ -62,7 +65,7 @@ serve(async (req) => {
     // Get user from database
     const { data: user, error: userError } = await supabase
       .from('user')
-      .select('id')
+      .select('id, ovis_role')
       .eq('email', userEmail)
       .single();
 
@@ -70,6 +73,14 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({ error: 'User not found' }),
         { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // broker_lite does not connect Gmail (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md).
+    if (GMAIL_BLOCKED_ROLES.has(user.ovis_role ?? '')) {
+      return new Response(
+        JSON.stringify({ error: 'Gmail integration is not available for your role' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
