@@ -7,7 +7,7 @@ const C = { navy: '#002147', steel: '#4A6B94', slate: '#8FA9C8', warn: '#A27B5C'
 
 
 /**
- * "Will it pay?" switch for one deal (deal.cash_plan_status). Separate from probability.
+ * "Will it pay?" switch for one deal (deal_cash_plan.status, owner-only). Separate from probability.
  * Drop-in: takes dealId, loads and saves on its own, so it works in the deal page or any slideout.
  * Admin only (it drives Mike's cash plan).
  */
@@ -21,14 +21,14 @@ export function CashPlanStatusControl({ dealId, probability }: { dealId: string;
     if (userRole !== 'admin') return;
     let cancelled = false;
     supabase
-      .from('deal')
-      .select('cash_plan_status, cash_plan_review_note')
-      .eq('id', dealId)
+      .from('deal_cash_plan') // owner-only table (RLS); no row = default
+      .select('status, review_note')
+      .eq('deal_id', dealId)
       .maybeSingle()
       .then(({ data }) => {
         if (cancelled) return;
-        setStored((data?.cash_plan_status as CashPlanStatus | null) ?? null);
-        setNote(data?.cash_plan_review_note ?? null);
+        setStored((data?.status as CashPlanStatus | null) ?? null);
+        setNote(data?.review_note ?? null);
       });
     return () => {
       cancelled = true;
@@ -41,9 +41,8 @@ export function CashPlanStatusControl({ dealId, probability }: { dealId: string;
   const save = async (s: CashPlanStatus) => {
     setStored(s);
     const { error: e } = await supabase
-      .from('deal')
-      .update({ cash_plan_status: s, cash_plan_set_at: new Date().toISOString() })
-      .eq('id', dealId);
+      .from('deal_cash_plan')
+      .upsert({ deal_id: dealId, status: s, set_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: 'deal_id' });
     setError(e ? e.message : null);
   };
 

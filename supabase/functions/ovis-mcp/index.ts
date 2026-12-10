@@ -26,7 +26,7 @@
  * admin-only (is_admin() as the OAuth caller; the static token acts for the owner).
  * Owner Cash (owner_cash.ts, docs/OWNER_CASH_DASHBOARD.md): get_owner_cash and get_weekly_cash_check — read-only, admin AND
  * Mike's own auth user (same gate as the /admin/owner-cash dashboard).
- * Cash plan (cash_plan.ts): set_cash_plan_status — preview by default, writes only with confirm=true; admin-only.
+ * Cash plan (cash_plan.ts): set_cash_plan_status — preview by default, writes only with confirm=true; owner-only (deal_cash_plan).
  * Budget (budget_copy.ts): copy_budget_year — preview by default, writes only with confirm=true; admin-only.
  *
  * Site Story (site_research.ts, docs/SITE_RESEARCH_LLM_EXTRACTION_INVESTIGATION.md) — read-only:

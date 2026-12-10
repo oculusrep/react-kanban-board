@@ -1,7 +1,7 @@
 /**
- * set_cash_plan_status — the "Will it pay?" flag on a deal (deal.cash_plan_status, migration
- * 20261206180928). Separate from probability, which this never touches. Preview unless confirm=true.
- * Admin-only: an OAuth caller must pass public.is_admin() (checked AS the caller); the static token
+ * set_cash_plan_status — the "Will it pay?" flag on a deal (deal_cash_plan.status; moved off deal in
+ * 20261210094136). Separate from probability, which this never touches. Preview unless confirm=true.
+ * Owner-only: an OAuth caller must pass public.is_ovis_owner() (checked AS the caller); the static token
  * acts for the owner.
  */
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
@@ -39,8 +39,8 @@ export async function toolSetCashPlanStatus(
       global: { headers: { Authorization: `Bearer ${caller.bearer}` } },
       auth: { persistSession: false },
     });
-    const { data: admin, error } = await asUser.rpc('is_admin');
-    if (error || admin !== true) throw fail('set_cash_plan_status is admin-only.');
+    const { data: owner, error } = await asUser.rpc('is_ovis_owner');
+    if (error || owner !== true) throw fail('set_cash_plan_status is owner-only.');
   }
   const a = (args ?? {}) as Record<string, unknown>;
   const q = typeof a.deal === 'string' ? a.deal.trim() : '';
@@ -48,7 +48,7 @@ export async function toolSetCashPlanStatus(
   if (!q) throw fail('deal is required.');
   if (status !== 'in' && status !== 'not_sure' && status !== 'default') throw fail("status must be 'in', 'not_sure' or 'default'.");
 
-  const sel = 'id, deal_name, probability, cash_plan_status, cash_plan_review_note';
+  const sel = 'id, deal_name, probability, cash_plan:deal_cash_plan (status, review_note)';
   let rows: { id: string; deal_name: string; probability: number | null; cash_plan_status: string | null; cash_plan_review_note: string | null }[] = [];
   if (UUID.test(q)) {
     const { data, error } = await service.from('deal').select(sel).eq('id', q);
@@ -65,6 +65,13 @@ export async function toolSetCashPlanStatus(
       rows = r2.data ?? [];
     }
   }
+  // deal_cash_plan is a one-to-one embed; flatten it to the old field names.
+  rows = rows.map((r) => {
+    // deno-lint-ignore no-explicit-any
+    const raw = (r as any).cash_plan;
+    const cp = Array.isArray(raw) ? raw[0] : raw;
+    return { id: r.id, deal_name: r.deal_name, probability: r.probability, cash_plan_status: cp?.status ?? null, cash_plan_review_note: cp?.review_note ?? null };
+  });
   if (rows.length === 0) return { written: false, error: `No deal matches "${q}".` };
   if (rows.length > 1) {
     return {
@@ -86,9 +93,8 @@ export async function toolSetCashPlanStatus(
   };
   if (a.confirm !== true) return { ...result, written: false, note: 'Preview only. Call again with confirm=true to write.' };
   const { error } = await service
-    .from('deal')
-    .update({ cash_plan_status: next, cash_plan_set_at: next ? new Date().toISOString() : null })
-    .eq('id', d.id);
+    .from('deal_cash_plan')
+    .upsert({ deal_id: d.id, status: next, set_at: next ? new Date().toISOString() : null, updated_at: new Date().toISOString() }, { onConflict: 'deal_id' });
   if (error) throw fail(`update failed: ${error.message}`);
   return { ...result, written: true };
 }

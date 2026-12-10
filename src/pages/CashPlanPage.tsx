@@ -120,9 +120,8 @@ export default function CashPlanPage() {
   const setStatus = async (dealId: string, status: CashPlanStatus) => {
     setStatusEdits((m) => new Map(m).set(dealId, status));
     const { error: e } = await supabase
-      .from('deal')
-      .update({ cash_plan_status: status, cash_plan_set_at: new Date().toISOString() })
-      .eq('id', dealId);
+      .from('deal_cash_plan')
+      .upsert({ deal_id: dealId, status, set_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: 'deal_id' });
     setMsg(e ? `Status not saved: ${e.message}` : null);
   };
 
