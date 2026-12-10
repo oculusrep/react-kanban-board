@@ -217,7 +217,7 @@ function App() {
           <Route path="reports/site-submit-dashboard" element={<CoachRoute><PermissionRoute permissions={['can_view_site_submit_dashboard']}><BrokerLiteRoute permission="can_view_site_submits"><SiteSubmitDashboardPage /></BrokerLiteRoute></PermissionRoute></CoachRoute>} />
           <Route path="reports/dropbox-sync-admin" element={<AdminRoute><DropboxSyncAdminPage /></AdminRoute>} />
           <Route path="reports/rob-report" element={<CoachRoute><PermissionRoute permissions={['can_view_rob_report']}><RobReportPage /></PermissionRoute></CoachRoute>} />
-          <Route path="reports/rob-report-2025" element={<CoachRoute><RobReport2025Page /></CoachRoute>} />
+          <Route path="reports/rob-report-2025" element={<CoachRoute><PermissionRoute roles={['va', 'broker_full']} permissions={['can_view_rob_report']}><RobReport2025Page /></PermissionRoute></CoachRoute>} />
           <Route path="reports/goals" element={<AdminRoute><GoalManagementPage /></AdminRoute>} />
           <Route path="reports/goal-dashboard" element={<CoachRoute><PermissionRoute permissions={['can_view_goal_dashboard']}><GoalDashboardPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/cashflow-dashboard" element={<CoachRoute><CashflowDashboardPage /></CoachRoute>} />
@@ -231,7 +231,7 @@ function App() {
           <Route path="reports/historical-velocity" element={<CoachRoute><PermissionRoute permissions={['can_view_velocity_analytics']}><HistoricalVelocityPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/prospecting-scorecard" element={<CoachRoute><PermissionRoute permissions={['can_view_prospecting_scorecard']}><ProspectingScorecardPage /></PermissionRoute></CoachRoute>} />
           <Route path="prospecting" element={<Navigate to="/hunter" replace />} />
-          <Route path="kpi-dashboard" element={<CoachRoute><KPIDashboardPage /></CoachRoute>} />
+          <Route path="kpi-dashboard" element={<CoachRoute><PermissionRoute roles={['va', 'broker_full']}><KPIDashboardPage /></PermissionRoute></CoachRoute>} />
           <Route path="admin/users" element={<AdminRoute><UserManagementPage /></AdminRoute>} />
           <Route path="admin/package-slides" element={<AdminRoute><PackageSlideSettingsPage /></AdminRoute>} />
           <Route path="admin/quickbooks" element={<AdminRoute><QuickBooksAdminPage /></AdminRoute>} />
