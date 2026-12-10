@@ -386,6 +386,6 @@ Verification:
 
 Incident during deploy: `cash-reports` had `verify_jwt = false` live but no `config.toml` entry, so the CLI deployed it with verification on (v2). Its scheduler calls it without a user JWT. Redeployed with `--no-verify-jwt` about two minutes later (v3) and added to `config.toml`. No scheduled run fell in that window (it runs at 7 AM ET).
 
-**Same trap, not fixed:** 21 more functions are live with `verify_jwt = false` but have no `config.toml` entry, so the next plain `supabase functions deploy` of any of them turns verification on: bookkeeper-query, friday-cfo-email, hunter-send-briefing, hunter-zoominfo-enrich, send-portal-invite and 16 `quickbooks-*` functions. Adding `verify_jwt = false` entries for them to `config.toml` (no deploy needed) would prevent it.
+**Same trap, fixed in config the same day:** 21 more functions are live with `verify_jwt = false` but have no `config.toml` entry, so the next plain `supabase functions deploy` of any of them turns verification on: bookkeeper-query, friday-cfo-email, hunter-send-briefing, hunter-zoominfo-enrich, send-portal-invite and 16 `quickbooks-*` functions. All 21 now have `verify_jwt = false` entries in `config.toml` (no deploy needed); every `verify_jwt` entry in `config.toml` was checked against the live setting and all match.
 
 Also found: `.gitignore` excludes `*.sql`, so files under `docs/rollback/` must be added with `git add -f`. The deal-team scoping rollback linked in §6 had not been committed until this change.

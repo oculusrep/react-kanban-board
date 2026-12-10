@@ -107,3 +107,69 @@ verify_jwt = false
 [functions.cash-reports]
 # pg_cron calls with the publishable key + X-Cron-Secret; the function does its own auth checks.
 verify_jwt = false
+
+# Live with verify_jwt = false as of 2026-12-10. Listed so a plain `supabase functions deploy`
+# keeps that setting instead of turning JWT verification on (see docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md §10).
+
+[functions.bookkeeper-query]
+verify_jwt = false
+
+[functions.friday-cfo-email]
+verify_jwt = false
+
+[functions.hunter-send-briefing]
+verify_jwt = false
+
+[functions.hunter-zoominfo-enrich]
+verify_jwt = false
+
+[functions.quickbooks-connect]
+verify_jwt = false
+
+[functions.quickbooks-create-commission-entry]
+verify_jwt = false
+
+[functions.quickbooks-debug]
+verify_jwt = false
+
+[functions.quickbooks-delete-invoice]
+verify_jwt = false
+
+[functions.quickbooks-link-customer]
+verify_jwt = false
+
+[functions.quickbooks-link-invoices]
+verify_jwt = false
+
+[functions.quickbooks-list-customers]
+verify_jwt = false
+
+[functions.quickbooks-reconcile]
+verify_jwt = false
+
+[functions.quickbooks-send-invoice]
+verify_jwt = false
+
+[functions.quickbooks-sync-accounts]
+verify_jwt = false
+
+[functions.quickbooks-sync-customer]
+verify_jwt = false
+
+[functions.quickbooks-sync-expenses]
+verify_jwt = false
+
+[functions.quickbooks-sync-items]
+verify_jwt = false
+
+[functions.quickbooks-sync-pl-report]
+verify_jwt = false
+
+[functions.quickbooks-update-invoice]
+verify_jwt = false
+
+[functions.quickbooks-update-w9-attachments]
+verify_jwt = false
+
+[functions.send-portal-invite]
+verify_jwt = false
