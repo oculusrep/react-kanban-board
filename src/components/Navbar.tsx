@@ -181,6 +181,8 @@ export default function Navbar() {
   // 2025 Rob Report: same rule as its route in App.tsx (closed to broker_lite).
   // KPI Dashboard: closed to broker_lite, same rule as its route in App.tsx.
   const canViewKpiDashboard = ['admin', 'va', 'broker_full'].includes(userRole ?? '');
+  // Coach Dashboard: closed to broker_lite, same rule as its route in App.tsx.
+  const canViewCoachDashboard = ['admin', 'va', 'broker_full', 'coach'].includes(userRole ?? '');
   const canViewRobReport2025 = ['admin', 'va', 'broker_full'].includes(userRole ?? '') || hasPermission('can_view_rob_report');
   // Same set as public.is_internal_user(); listing_staging RLS enforces it server-side.
   const isInternalRole = ['admin', 'broker_full', 'broker_lite', 'va'].includes(userRole ?? '');
@@ -623,6 +625,7 @@ export default function Navbar() {
                     📈 KPI Dashboard
                   </button>
                   )}
+                  {canViewCoachDashboard && (
                   <button
                     onClick={() => {
                       navigate('/coach-dashboard');
@@ -632,6 +635,7 @@ export default function Navbar() {
                   >
                     🏋️ Coach Dashboard
                   </button>
+                  )}
                   {hasPermission('can_view_goal_dashboard') && (
                     <button
                       onClick={() => {
@@ -1336,6 +1340,7 @@ export default function Navbar() {
                   📈 KPI Dashboard
                 </button>
                 )}
+                {canViewCoachDashboard && (
                 <button
                   onClick={() => {
                     navigate('/coach-dashboard');
@@ -1345,6 +1350,7 @@ export default function Navbar() {
                 >
                   🏋️ Coach Dashboard
                 </button>
+                )}
                 {hasPermission('can_view_goal_dashboard') && (
                   <button
                     onClick={() => {

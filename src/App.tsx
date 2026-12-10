@@ -173,7 +173,7 @@ function App() {
         <Route path="/" element={<ProtectedLayout />}>
           <Route index element={<RoleBasedRedirect />} />
           {/* Coach-only route */}
-          <Route path="coach-dashboard" element={<CoachDashboardPage />} />
+          <Route path="coach-dashboard" element={<PermissionRoute roles={['coach', 'va', 'broker_full']}><CoachDashboardPage /></PermissionRoute>} />
           {/* All routes below are blocked for coach users */}
           <Route path="master-pipeline" element={<CoachRoute><BrokerLiteRoute permission="can_view_master_pipeline"><KanbanBoard /></BrokerLiteRoute></CoachRoute>} />
           <Route path="starbucks-board" element={<CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><StarbucksDealBoardPage /></BrokerLiteRoute></CoachRoute>} />
