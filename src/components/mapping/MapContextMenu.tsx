@@ -6,6 +6,7 @@ interface MapContextMenuProps {
   isVisible: boolean;
   coordinates: { lat: number; lng: number } | null;
   onCreateProperty: () => void;
+  onCreateSiteSubmit?: () => void;
   onCreateMunicipalProject?: () => void;
   onShowDemographics?: () => void;
   onAddSbuxTarget?: () => void;
@@ -19,6 +20,7 @@ const MapContextMenu: React.FC<MapContextMenuProps> = ({
   isVisible,
   coordinates,
   onCreateProperty,
+  onCreateSiteSubmit,
   onCreateMunicipalProject,
   onShowDemographics,
   onAddSbuxTarget,
@@ -70,6 +72,20 @@ const MapContextMenu: React.FC<MapContextMenuProps> = ({
             <span>🏢</span>
             <span>Create Property Here</span>
           </button>
+
+          {onCreateSiteSubmit && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onCreateSiteSubmit();
+                onClose();
+              }}
+              className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 flex items-center space-x-2"
+            >
+              <span>📝</span>
+              <span>Create Site Submit Here</span>
+            </button>
+          )}
 
           {onCreateMunicipalProject && (
             <button

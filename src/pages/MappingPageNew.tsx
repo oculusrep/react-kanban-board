@@ -43,6 +43,7 @@ import RestaurantSlideout from '../components/mapping/slideouts/RestaurantSlideo
 import StarbucksSlideout from '../components/mapping/slideouts/StarbucksSlideout';
 import SiteSubmitSidebar from '../components/shared/SiteSubmitSidebar';
 import MapContextMenu from '../components/mapping/MapContextMenu';
+import CreateSiteSubmitHereModal, { SiteSubmitHereTarget, SiteSubmitHereResult } from '../components/mapping/CreateSiteSubmitHereModal';
 import DemographicsAnalysisSlideout, {
   PrefilledCacheState,
 } from '../components/mapping/slideouts/DemographicsAnalysisSlideout';
@@ -389,6 +390,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     useState<PrefilledCacheState | null>(null);
 
   // Property context menu state
+  // "Create Site Submit Here" pop-up (map right-click or property-marker right-click)
+  const [siteSubmitHereTarget, setSiteSubmitHereTarget] = useState<SiteSubmitHereTarget | null>(null);
+
   const [propertyContextMenu, setPropertyContextMenu] = useState<{
     isVisible: boolean;
     x: number;
@@ -1515,39 +1519,6 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   };
 
   // Handle creating site submit from property context menu (right-click)
-  const handleCreateSiteSubmitFromContextMenu = async (propertyId: string) => {
-    console.log('📋 Creating new site submit from context menu for property:', propertyId);
-
-    // First, open the property slideout
-    try {
-      const { data: property, error } = await supabase
-        .from('property')
-        .select(`
-          *,
-          property_record_type (*)
-        `)
-        .eq('id', propertyId)
-        .single();
-
-      if (error) throw error;
-
-      // Set initial tab first (before opening slideout)
-      setPinDetailsInitialTab('submits');
-
-      // Then open property slideout
-      setSelectedPinData(property);
-      setSelectedPinType('property');
-      setIsPinDetailsOpen(true);
-
-      // Small delay to ensure slideout is open before triggering create
-      setTimeout(() => {
-        handleCreateSiteSubmitForProperty(propertyId);
-      }, 150);
-    } catch (err) {
-      console.error('Error opening property for site submit creation:', err);
-    }
-  };
-
   // Center map on property pin without changing zoom level
   const handleCenterOnPin = (lat: number, lng: number) => {
     if (mapInstance) {
@@ -1592,6 +1563,32 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     if (contextMenu.coordinates) {
       openPropertyCreationModal(contextMenu.coordinates.lat, contextMenu.coordinates.lng);
     }
+  };
+
+  const handleContextMenuCreateSiteSubmit = () => {
+    if (contextMenu.coordinates) setSiteSubmitHereTarget({ coordinates: contextMenu.coordinates });
+  };
+
+  const handlePropertyContextMenuCreateSiteSubmit = () => {
+    const p = propertyContextMenu.property;
+    if (!p) return;
+    const lat = p.verified_latitude ?? p.latitude;
+    const lng = p.verified_longitude ?? p.longitude;
+    setSiteSubmitHereTarget({
+      coordinates: { lat: Number(lat), lng: Number(lng) },
+      property: { id: p.id, property_name: p.property_name ?? null, address: p.address ?? null, city: p.city ?? null, state: p.state ?? null },
+    });
+  };
+
+  const handleSiteSubmitHereCreated = (r: SiteSubmitHereResult) => {
+    setSiteSubmitHereTarget(null);
+    if (r.property_created) {
+      setRecentlyCreatedPropertyIds(prev => new Set([...prev, r.property_id]));
+      refreshLayer('properties');
+    }
+    if (!layerState.site_submits?.isVisible) toggleLayer('site_submits');
+    refreshLayer('site_submits');
+    handleViewSiteSubmitDetails({ id: r.site_submit_id });
   };
 
   const handleContextMenuClose = () => {
@@ -4263,6 +4260,7 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               isVisible={contextMenu.isVisible}
               coordinates={contextMenu.coordinates}
               onCreateProperty={handleContextMenuCreateProperty}
+              onCreateSiteSubmit={handleContextMenuCreateSiteSubmit}
               onCreateComp={handleContextMenuCreateComp}
               onCreateMunicipalProject={() => {
                 if (!contextMenu.coordinates) return;
@@ -4350,8 +4348,15 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               property={propertyContextMenu.property}
               onVerifyLocation={handleVerifyLocation}
               onDeleteProperty={handleDeleteProperty}
-              onCreateSiteSubmit={canSeeAnySiteSubmits ? handleCreateSiteSubmitFromContextMenu : undefined}
+              onCreateSiteSubmit={handlePropertyContextMenuCreateSiteSubmit}
               onClose={handlePropertyContextMenuClose}
+            />
+
+            <CreateSiteSubmitHereModal
+              target={siteSubmitHereTarget}
+              mapClient={selectedClient ?? null}
+              onClose={() => setSiteSubmitHereTarget(null)}
+              onCreated={handleSiteSubmitHereCreated}
             />
 
             {/* Site Submit Context Menu for Right-Click on Site Submits */}
