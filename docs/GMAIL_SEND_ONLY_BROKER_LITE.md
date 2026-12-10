@@ -1,8 +1,6 @@
 # Send-only Gmail for broker_lite, and the site submit CC rule
 
-Branch `claude/gmail-send-only-broker-lite`, 2026-12-10. Status: **built and tested in
-rolled-back transactions. The migration has not been applied, the edge functions have not
-been deployed and nothing has been merged.** See "Go-live" below.
+Branch `claude/gmail-send-only-broker-lite`, 2026-12-10. **Live since 2026-12-10, 10:54 AM ET.** Deploy record at the end of this file.
 
 ## What it does
 
@@ -168,3 +166,33 @@ reconnect over the send-only row, with full scopes.
 Rollback: `docs/rollback/20261210153945_gmail_send_only.rollback.sql`. Redeploy the previous
 function versions **first**, then run it. It deletes any send-only connections, so they can't
 turn into full ones once the column is gone.
+
+## Deploy record (2026-12-10, UTC)
+
+1. **15:4x: migration `20261210153945` applied** in one transaction via the Management API,
+   wrapped in `BEGIN … COMMIT` and recorded in `schema_migrations`. psql cannot reach the
+   pooler from the session; same documented deviation as this morning.
+   - The column is live, and 0 rows have `send_only` set.
+   - ACL is now `service_role=all, authenticated=SELECT`.
+   - The RPC is executable by authenticated, not by anon.
+2. **15:49: 28 edge functions deployed.**
+   - Every version is +1 and `verify_jwt` is unchanged on all 28.
+   - All return OPTIONS 200 except `gmail-callback`, which returns a 302; it has never
+     handled OPTIONS.
+   - Unauthenticated POSTs return 401/400, never 5xx.
+   - A forged old-format state sent to `gmail-callback` is redirected with
+     `message=invalid_state`.
+3. **Smoke tests on Mike's mailbox after the deploy:**
+   - `gmail-sync` cron at 15:50: 200, 2 new emails synced.
+   - `email-triage` cron at 15:52: 200.
+   - Triage run as Mike through the OVIS connector (ovis-mcp → voice_triage_store +
+     caller-auth): 34 conversations read, 9 new and 2 updated commitments.
+   - `label-inbox`, `label-watcher`, `label-canary` and `property-email-filter`: all 200.
+   - No open `cron_http_alert`.
+   - `site_submit_team_cc` called as Mike on a "Mike & Arty" site submit returns
+     `{asantos@}`.
+   - "Look up in my email" (`ovis-knowledge-capture`) reads synced `emails` rows. It does not
+     use `gmail_connection` and was not redeployed.
+   - **Not run from the session:** the portal digest send and a site submit send as Mike.
+     Both need Mike's own login in the browser.
+4. **main fast-forwarded** `3e7b4998 → bec9ecb1`. Vercel production status: success, 15:54.
