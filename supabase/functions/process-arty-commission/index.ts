@@ -21,6 +21,7 @@ import {
   findOrCreateVendor,
   createVendorCredit,
   createBillPayment,
+  deleteQboEntity,
   QBJournalEntry,
   QBJournalEntryLine,
   QBBill,
@@ -52,7 +53,7 @@ interface ProcessCommissionRequest {
   // Deal Docs pay gate (docs/DEAL_DOCS_AUDIT.md): an admin's logged override reason when the deal isn't GREEN.
   deal_docs_override_reason?: string;
   /** Two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md). Omitted = legacy one-shot Net Pay. */
-  action?: 'apply_advance' | 'record_net_payment';
+  action?: 'apply_advance' | 'record_net_payment' | 'undo_last_step';
   /** apply_advance: advance to offset (default min(split, advance balance)). record_net_payment: cash paid. */
   amount?: number;
   /** YYYY-MM-DD (Eastern). Defaults to today. */
@@ -315,7 +316,7 @@ serve(async (req) => {
       : 'deal documents have not been audited yet (run a Deal Docs scan)';
     if (gateErr) console.warn('[ProcessArtyCommission] deal_docs_pay_gate unavailable — gate not deployed:', gateErr.message);
     const overrideReason = (request.deal_docs_override_reason ?? '').trim();
-    if (!request.preview_only && !docsGreen && overrideReason.length < 3) {
+    if (!request.preview_only && request.action !== 'undo_last_step' && !docsGreen && overrideReason.length < 3) {
       return new Response(
         JSON.stringify({ success: false, error: `DEAL_DOCS_GATE: ${dealName} — ${docsReason}`, deal_docs_gate: { allowed: false, status: gate?.status ?? null, summary: docsReason } }),
         { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -484,8 +485,9 @@ serve(async (req) => {
     // ========================================================================
     const { data: netRows, error: netErr } = await supabase
       .from('payment_split_net_payment')
-      .select('amount, paid_date, method')
-      .eq('payment_split_id', request.payment_split_id);
+      .select('id, amount, paid_date, method, qb_bill_payment_id, created_at')
+      .eq('payment_split_id', request.payment_split_id)
+      .order('created_at', { ascending: true });
     if (netErr) throw new Error(`Could not read net payments: ${netErr.message}`);
     const netPaidSoFar = round2((netRows || []).reduce((t: number, r: any) => t + Number(r.amount || 0), 0));
     const advanceAppliedSoFar = splitData.arty_advance_applied_usd === null ? null : Number(splitData.arty_advance_applied_usd);
@@ -500,6 +502,8 @@ serve(async (req) => {
       advance_applied_date: splitData.arty_advance_applied_date ?? null,
       net_paid: netPaidSoFar,
       remaining: remainingNow,
+      /** Covered in OVIS, but a payroll payment still has to be matched to the Bill in QBO. */
+      pending_payroll_match: !splitData.paid && remainingNow <= 0.005 && (netRows || []).some((r: any) => r.method === 'payroll'),
     };
 
     const findSplitBill = async () => {
@@ -645,31 +649,43 @@ serve(async (req) => {
       const paidDate = request.date || todayEastern();
       const bill = await findSplitBill();
       if (!bill) throw new Error('No QBO Bill is recorded for this split. Re-run "Apply advance".');
-      const vendor = await findOrCreateVendor(connection, 'Santos Real Estate Partners LLC');
 
-      const payment = await createBillPayment(connection, {
-        VendorRef: { value: vendor.Id, name: vendor.DisplayName },
-        PayType: 'Check',
-        CheckPayment: { BankAccountRef: { value: OPERATING_BANK_ACCOUNT_ID } },
-        TotalAmt: amount,
-        TxnDate: paidDate,
-        PrivateNote: `OVIS: net paid to Arty by ${method} - ${dealName} - ${paymentName}`,
-        Line: [{ Amount: amount, LinkedTxn: [{ TxnId: bill.qb_entity_id, TxnType: 'Bill' }] }],
-      });
-      await recordEntry({ qb_entity_type: 'BillPayment', qb_entity_id: payment.Id, qb_doc_number: null, amount, transaction_date: paidDate });
+      // Payroll: the cash leaves through the payroll run, which Mike matches to this Bill in QBO himself.
+      // OVIS records the payment only; no BillPayment, the Bill stays open until that match.
+      let payment: { Id: string } | null = null;
+      if (method !== 'payroll') {
+        const vendor = await findOrCreateVendor(connection, 'Santos Real Estate Partners LLC');
+        payment = await createBillPayment(connection, {
+          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
+          PayType: 'Check',
+          CheckPayment: { BankAccountRef: { value: OPERATING_BANK_ACCOUNT_ID } },
+          TotalAmt: amount,
+          TxnDate: paidDate,
+          PrivateNote: `OVIS: net paid to Arty by ${method} - ${dealName} - ${paymentName}`,
+          Line: [{ Amount: amount, LinkedTxn: [{ TxnId: bill.qb_entity_id, TxnType: 'Bill' }] }],
+        });
+        await recordEntry({ qb_entity_type: 'BillPayment', qb_entity_id: payment.Id, qb_doc_number: null, amount, transaction_date: paidDate });
+      }
 
       const { error: insErr } = await supabase.from('payment_split_net_payment').insert({
         payment_split_id: request.payment_split_id,
         paid_date: paidDate,
         amount,
         method,
-        qb_bill_payment_id: payment.Id,
+        qb_bill_payment_id: payment?.Id ?? null,
         created_by_id: internalUserId,
       });
-      if (insErr) throw new Error(`QBO BillPayment ${payment.Id} was created, but the payment could not be recorded in OVIS: ${insErr.message}`);
+      if (insErr) {
+        throw new Error(payment
+          ? `QBO BillPayment ${payment.Id} was created, but the payment could not be recorded in OVIS: ${insErr.message}`
+          : `The payroll payment could not be recorded in OVIS: ${insErr.message}`);
+      }
 
       const remaining = round2(remainingNow - amount);
-      const fullyPaid = remaining <= 0.005;
+      const covered = remaining <= 0.005;
+      // Any payroll payment means QBO's Bill only closes when Mike matches it; the cash refresh then marks it paid.
+      const anyPayroll = method === 'payroll' || (netRows || []).some((r: any) => r.method === 'payroll');
+      const fullyPaid = covered && !anyPayroll;
       if (fullyPaid) await markSplitPaid(paidDate);
 
       return json({
@@ -679,8 +695,59 @@ serve(async (req) => {
         net_paid: round2(netPaidSoFar + amount),
         remaining: Math.max(0, remaining),
         marked_paid: fullyPaid,
-        bill_payment: { id: payment.Id },
+        pending_payroll_match: covered && anyPayroll,
+        bill_payment: payment ? { id: payment.Id } : undefined,
       });
+    }
+
+    if (request.action === 'undo_last_step') {
+      // Undo the most recent step: the last net payment if any, else step 1 (advance applied).
+      // Deletes what OVIS created in QBO and reverts the OVIS record. Admin only (checked above).
+      const voidEntry = async (type: string, qbId: string) => {
+        await supabase.from('qb_commission_entry').update({ status: 'voided', updated_at: new Date().toISOString() })
+          .eq('payment_split_id', request.payment_split_id).eq('qb_entity_type', type).eq('qb_entity_id', qbId);
+      };
+      const deleted: string[] = [];
+
+      if ((netRows || []).length > 0) {
+        const last = (netRows as any[])[netRows!.length - 1];
+        if (last.qb_bill_payment_id) {
+          const r = await deleteQboEntity(connection, 'BillPayment', last.qb_bill_payment_id);
+          await voidEntry('BillPayment', last.qb_bill_payment_id);
+          deleted.push(`BillPayment ${last.qb_bill_payment_id}${r === 'already_gone' ? ' (already gone in QBO)' : ''}`);
+        }
+        const { error: delErr } = await supabase.from('payment_split_net_payment').delete().eq('id', last.id);
+        if (delErr) throw new Error(`QBO entry removed, but the OVIS payment row could not be deleted: ${delErr.message}`);
+        if (splitData.paid) {
+          const { error } = await supabase.from('payment_split').update({ paid: false, paid_date: null }).eq('id', request.payment_split_id);
+          if (error) throw new Error(`Payment removed, but the split could not be set back to unpaid: ${error.message}`);
+        }
+        return json({ success: true, action: 'undo_last_step', undone: 'net_payment', amount: Number(last.amount), method: last.method, qbo_deleted: deleted });
+      }
+
+      if (advanceAppliedSoFar === null) throw new Error('Nothing to undo on this split.');
+      // Step 1 created: Bill, VendorCredit, $0 BillPayment. Delete in reverse link order; void each as we go
+      // so a retry after a partial failure picks up where this stopped.
+      const { data: created } = await supabase
+        .from('qb_commission_entry')
+        .select('qb_entity_type, qb_entity_id')
+        .eq('payment_split_id', request.payment_split_id)
+        .eq('status', 'created')
+        .in('qb_entity_type', ['BillPayment', 'VendorCredit', 'Bill']);
+      const order = ['BillPayment', 'VendorCredit', 'Bill'] as const;
+      for (const type of order) {
+        for (const e of (created || []).filter((x: any) => x.qb_entity_type === type)) {
+          const r = await deleteQboEntity(connection, type, e.qb_entity_id);
+          await voidEntry(type, e.qb_entity_id);
+          deleted.push(`${type} ${e.qb_entity_id}${r === 'already_gone' ? ' (already gone in QBO)' : ''}`);
+        }
+      }
+      const { error: upErr } = await supabase
+        .from('payment_split')
+        .update({ arty_advance_applied_usd: null, arty_advance_applied_date: null, paid: false, paid_date: null })
+        .eq('id', request.payment_split_id);
+      if (upErr) throw new Error(`QBO entries deleted, but the split could not be reverted: ${upErr.message}`);
+      return json({ success: true, action: 'undo_last_step', undone: 'advance', amount: advanceAppliedSoFar, qbo_deleted: deleted });
     }
 
     if (request.preview_only) {

@@ -20,7 +20,7 @@ interface NetPaymentRow {
   qb_bill_payment_id: string | null;
 }
 
-interface SplitState {
+export interface SplitState {
   split: number;
   paid: boolean;
   paidDate: string | null;
@@ -65,10 +65,57 @@ export function artyRemaining(s: Pick<SplitState, 'split' | 'advanceApplied' | '
   return round2(s.split - (s.advanceApplied ?? 0) - s.netPayments.reduce((t, p) => t + Number(p.amount), 0));
 }
 
-export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSplitId, onChanged }) => {
-  const { userRole } = useAuth();
+export type ArtySplitStatus = 'unapplied' | 'owed' | 'payroll_match' | 'paid';
+
+/** Where the split stands. 'payroll_match' = covered in OVIS, waiting for Mike to match payroll to the Bill in QBO. */
+export function artyStatus(s: SplitState): ArtySplitStatus {
+  if (s.paid) return 'paid';
+  if (s.advanceApplied === null) return 'unapplied';
+  if (artyRemaining(s) <= 0.005 && s.netPayments.some((p) => p.method === 'payroll')) return 'payroll_match';
+  return 'owed';
+}
+
+/** Loads one Arty split's two-step state. Pass null to skip (lets a row call it unconditionally). */
+export function useArtySplitState(paymentSplitId: string | null) {
   const [state, setState] = useState<SplitState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const reload = useCallback(async () => {
+    if (!paymentSplitId) return;
+    setLoadError(null);
+    const [{ data: s, error: e1 }, { data: rows, error: e2 }] = await Promise.all([
+      supabase
+        .from('payment_split')
+        .select('split_broker_total, paid, paid_date, arty_advance_applied_usd, arty_advance_applied_date, payment:payment_id (payment_received_date)')
+        .eq('id', paymentSplitId)
+        .single(),
+      supabase
+        .from('payment_split_net_payment')
+        .select('id, paid_date, amount, method, qb_bill_payment_id, created_at')
+        .eq('payment_split_id', paymentSplitId)
+        .order('created_at'),
+    ]);
+    if (e1 || e2) {
+      setLoadError((e1 || e2)!.message);
+      return;
+    }
+    setState({
+      split: Number(s.split_broker_total) || 0,
+      paid: !!s.paid,
+      paidDate: s.paid_date,
+      advanceApplied: s.arty_advance_applied_usd === null ? null : Number(s.arty_advance_applied_usd),
+      advanceAppliedDate: s.arty_advance_applied_date,
+      receivedDate: (s.payment as unknown as { payment_received_date: string | null } | null)?.payment_received_date ?? null,
+      netPayments: (rows || []).map((r) => ({ ...r, amount: Number(r.amount) })) as NetPaymentRow[],
+    });
+  }, [paymentSplitId]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  return { state, loadError, reload };
+}
+
+export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSplitId, onChanged }) => {
+  const { userRole } = useAuth();
   const [showApplyModal, setShowApplyModal] = useState(false);
 
   const [payDate, setPayDate] = useState(todayLocal());
@@ -79,44 +126,43 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
   const [gateBlocked, setGateBlocked] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
 
-  const load = useCallback(async () => {
-    setLoadError(null);
-    const [{ data: s, error: e1 }, { data: rows, error: e2 }] = await Promise.all([
-      supabase
-        .from('payment_split')
-        .select('split_broker_total, paid, paid_date, arty_advance_applied_usd, arty_advance_applied_date, payment:payment_id (payment_received_date)')
-        .eq('id', paymentSplitId)
-        .single(),
-      supabase
-        .from('payment_split_net_payment')
-        .select('id, paid_date, amount, method, qb_bill_payment_id')
-        .eq('payment_split_id', paymentSplitId)
-        .order('paid_date'),
-    ]);
-    if (e1 || e2) {
-      setLoadError((e1 || e2)!.message);
-      return;
-    }
-    const next: SplitState = {
-      split: Number(s.split_broker_total) || 0,
-      paid: !!s.paid,
-      paidDate: s.paid_date,
-      advanceApplied: s.arty_advance_applied_usd === null ? null : Number(s.arty_advance_applied_usd),
-      advanceAppliedDate: s.arty_advance_applied_date,
-      receivedDate: (s.payment as unknown as { payment_received_date: string | null } | null)?.payment_received_date ?? null,
-      netPayments: (rows || []).map((r) => ({ ...r, amount: Number(r.amount) })) as NetPaymentRow[],
-    };
-    setState(next);
-    setPayAmount(artyRemaining(next).toFixed(2));
-  }, [paymentSplitId]);
-
+  const { state, loadError, reload: load } = useArtySplitState(paymentSplitId);
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (state) setPayAmount(artyRemaining(state).toFixed(2));
+  }, [state]);
 
   const afterChange = async () => {
     await load();
     onChanged?.();
+  };
+
+  const undoLastStep = async () => {
+    if (!state) return;
+    const last = state.netPayments[state.netPayments.length - 1];
+    const what = last
+      ? `the ${money(last.amount)} ${METHOD_LABEL[last.method]} net payment of ${fmtDate(last.paid_date)}` +
+        (last.qb_bill_payment_id ? ` (deletes QBO BillPayment ${last.qb_bill_payment_id})` : ' (OVIS record only — nothing in QBO)')
+      : `the ${money(state.advanceApplied ?? 0)} advance applied on ${fmtDate(state.advanceAppliedDate)} (deletes the QBO vendor credit, its $0 bill payment and the split Bill; restores his advance balance in QBO). The email already sent to Arty is not recalled`;
+    if (!window.confirm(`Undo ${what}?`)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('process-arty-commission', {
+        body: { action: 'undo_last_step', payment_split_id: paymentSplitId },
+      });
+      if (error) {
+        let msg = error.message;
+        try { msg = (await (error as any).context?.json())?.error ?? msg; } catch { /* keep message */ }
+        throw new Error(msg);
+      }
+      if (data?.success === false) throw new Error(data.error || 'Undo failed');
+      await afterChange();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Undo failed');
+      await load();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const recordNetPayment = async () => {
@@ -164,6 +210,7 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
   const netPaid = round2(state.split - (state.advanceApplied ?? 0) - remaining);
   const held = daysSince(state.receivedDate);
   const step1Done = state.advanceApplied !== null;
+  const status = artyStatus(state);
 
   const stepBox = (active: boolean): React.CSSProperties => ({
     border: `1px solid ${active ? '#4A6B94' : '#8FA9C8'}`,
@@ -216,7 +263,14 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
         {/* Step 2 */}
         <div style={stepBox(step1Done && !state.paid)}>
           <div className="text-xs font-semibold uppercase tracking-wide" style={{ color: '#4A6B94' }}>2 · Net paid to Arty</div>
-          {state.paid ? (
+          {status === 'payroll_match' ? (
+            <div className="mt-1">
+              <span className="font-semibold" style={{ color: '#A27B5C' }}>Paid via payroll – match in QBO</span>
+              <div className="text-xs" style={{ color: '#4A6B94' }}>
+                Match the payroll transaction to the split Bill in QBO. The split is marked paid on the next QBO refresh once the Bill is closed.
+              </div>
+            </div>
+          ) : state.paid ? (
             <div className="mt-1">
               <span className="font-semibold">Paid in full</span>
               <span className="text-xs" style={{ color: '#4A6B94' }}> {fmtDate(state.paidDate)}</span>
@@ -257,6 +311,11 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
                   >
                     {busy ? 'Recording…' : Number(payAmount) < remaining - 0.005 ? 'Record partial payment' : 'Mark net paid'}
                   </button>
+                  {payMethod === 'payroll' && (
+                    <div className="w-full text-xs" style={{ color: '#8FA9C8' }}>
+                      Payroll: recorded in OVIS only. The QBO Bill stays open for you to match to the payroll transaction.
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="text-xs mt-1" style={{ color: '#8FA9C8' }}>Apply the advance first (even if $0).</div>
@@ -268,7 +327,9 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
               {state.netPayments.map((p) => (
                 <li key={p.id}>
                   {fmtDate(p.paid_date)} · {money(p.amount)} · {METHOD_LABEL[p.method]}
-                  {p.qb_bill_payment_id && <span style={{ color: '#8FA9C8' }}> · QBO BillPayment {p.qb_bill_payment_id}</span>}
+                  {p.qb_bill_payment_id
+                    ? <span style={{ color: '#8FA9C8' }}> · QBO BillPayment {p.qb_bill_payment_id}</span>
+                    : p.method === 'payroll' && <span style={{ color: '#8FA9C8' }}> · OVIS only (payroll)</span>}
                 </li>
               ))}
             </ul>
@@ -276,6 +337,18 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
         </div>
       </div>
 
+      {userRole === 'admin' && step1Done && (
+        <div className="mt-2 text-right">
+          <button
+            onClick={() => void undoLastStep()}
+            disabled={busy}
+            className="px-2 py-0.5 text-xs rounded border disabled:opacity-50"
+            style={{ borderColor: '#A27B5C', color: '#7C2D12', backgroundColor: '#FFFFFF' }}
+          >
+            Undo last step
+          </button>
+        </div>
+      )}
       {err && <div className="mt-2 text-xs px-2 py-1 rounded border" style={{ borderColor: '#A27B5C', color: '#7C2D12' }}>{err}</div>}
       {gateBlocked && userRole === 'admin' && (
         <input

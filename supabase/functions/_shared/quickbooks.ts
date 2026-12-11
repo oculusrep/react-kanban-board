@@ -974,6 +974,28 @@ export async function createBillPayment(
   return { Id: result.BillPayment.Id, DocNumber: result.BillPayment.DocNumber }
 }
 
+/**
+ * Delete a Bill / VendorCredit / BillPayment (fetch SyncToken, then POST ?operation=delete).
+ * Returns 'deleted', or 'already_gone' when QBO no longer has the object.
+ */
+export async function deleteQboEntity(
+  connection: QBConnection,
+  type: 'Bill' | 'VendorCredit' | 'BillPayment',
+  id: string
+): Promise<'deleted' | 'already_gone'> {
+  const path = type.toLowerCase()
+  let syncToken: string
+  try {
+    const got = await qbApiRequest<Record<string, { SyncToken: string }>>(connection, 'GET', `${path}/${id}`)
+    syncToken = got[type].SyncToken
+  } catch (e) {
+    if (/Object Not Found|not found/i.test((e as Error).message)) return 'already_gone'
+    throw e
+  }
+  await qbApiRequest(connection, 'POST', `${path}?operation=delete`, { Id: id, SyncToken: syncToken })
+  return 'deleted'
+}
+
 /** Open balance of a Bill (QBO `Bill.Balance`, read-only). null if the Bill can't be read. */
 export async function getBillBalance(connection: QBConnection, billId: string): Promise<number | null> {
   try {

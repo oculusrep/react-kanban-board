@@ -41,3 +41,9 @@ CREATE POLICY payment_split_net_payment_select ON public.payment_split_net_payme
 REVOKE ALL ON public.payment_split_net_payment FROM anon, authenticated;
 GRANT SELECT ON public.payment_split_net_payment TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.payment_split_net_payment TO service_role;
+
+-- qb_commission_entry must accept the entities the two-step flow creates (and voids on undo).
+ALTER TABLE public.qb_commission_entry DROP CONSTRAINT IF EXISTS qb_commission_entry_qb_entity_type_check;
+ALTER TABLE public.qb_commission_entry
+  ADD CONSTRAINT qb_commission_entry_qb_entity_type_check
+  CHECK (qb_entity_type = ANY (ARRAY['Bill', 'JournalEntry', 'Purchase', 'VendorCredit', 'BillPayment']));

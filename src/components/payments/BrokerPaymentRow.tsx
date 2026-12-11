@@ -6,7 +6,7 @@ import { supabase } from '../../lib/supabaseClient';
 import { BrokerPaymentSplit } from '../../types/payment-dashboard';
 import DatePickerInput from './DatePickerInput';
 import ArtyCommissionEmailModal from './ArtyCommissionEmailModal';
-import ArtySplitPayPanel from './ArtySplitPayPanel';
+import ArtySplitPayPanel, { artyStatus, useArtySplitState } from './ArtySplitPayPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { dealDocsGateReason, overrideMarkSplitPaid, payGate } from '../../lib/dealDocs';
 
@@ -46,6 +46,8 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
   const isArty = split.broker_name?.toLowerCase().includes('arty');
   // Arty: two-step paid (advance applied, then net paid) replaces the checkbox. docs/ARTY_SPLIT_TWO_STEP_PAID.md
   const [showArtySteps, setShowArtySteps] = useState(false);
+  const artySplit = useArtySplitState(isArty ? split.payment_split_id : null);
+  const artyState = artySplit.state ? artyStatus(artySplit.state) : null;
 
   const formatCurrency = (amount: number | null) => {
     if (amount === null) return '-';
@@ -431,7 +433,13 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
                 : { borderColor: '#002147', color: '#FFFFFF', backgroundColor: '#002147' }}
               title="Step 1: apply his draw advance. Step 2: pay the net balance."
             >
-              {localPaid ? `Paid${localPaidDate ? ' ' + formatDate(localPaidDate) : ''}` : 'Advance / Net pay'} {showArtySteps ? '▴' : '▾'}
+              {localPaid
+                ? `Paid${localPaidDate ? ' ' + formatDate(localPaidDate) : ''}`
+                : artyState === 'payroll_match'
+                  ? 'Paid via payroll – match in QBO'
+                  : artyState === 'owed'
+                    ? 'Net owed'
+                    : 'Advance / Net pay'} {showArtySteps ? '▴' : '▾'}
             </button>
           ) : (
           <div className="flex items-center space-x-2">
@@ -462,6 +470,7 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
             <ArtySplitPayPanel
               paymentSplitId={split.payment_split_id}
               onChanged={() => {
+                void artySplit.reload();
                 onUpdate();
               }}
             />
