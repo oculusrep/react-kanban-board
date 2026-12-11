@@ -19,6 +19,8 @@ import {
   createJournalEntry,
   createBill,
   findOrCreateVendor,
+  createVendorCredit,
+  createBillPayment,
   QBJournalEntry,
   QBJournalEntryLine,
   QBBill,
@@ -49,6 +51,14 @@ interface ProcessCommissionRequest {
   preview_only?: boolean;  // If true, just return the breakdown without creating anything
   // Deal Docs pay gate (docs/DEAL_DOCS_AUDIT.md): an admin's logged override reason when the deal isn't GREEN.
   deal_docs_override_reason?: string;
+  /** Two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md). Omitted = legacy one-shot Net Pay. */
+  action?: 'apply_advance' | 'record_net_payment';
+  /** apply_advance: advance to offset (default min(split, advance balance)). record_net_payment: cash paid. */
+  amount?: number;
+  /** YYYY-MM-DD (Eastern). Defaults to today. */
+  date?: string;
+  /** record_net_payment only. */
+  method?: 'payroll' | 'check' | 'ach';
   email_overrides?: EmailOverrides;
 }
 
@@ -80,6 +90,7 @@ interface ProcessCommissionResult {
     doc_number: string;
   };
   email_sent?: boolean;
+  two_step?: Record<string, unknown>;
   error?: string;
 }
 
@@ -103,7 +114,7 @@ function renderArtyEmail(params: {
   const { brokerFirstName, dealName, paymentName, grossCommission, drawBefore, creditApplied, drawAfter, netPayment } = params;
 
   const directDepositLine = netPayment > 0
-    ? `\nAfter zeroing out your draw, you will receive a direct deposit in the amount of ${formatCurrencyUSD(netPayment)} once this payment clears the account.\n`
+    ? `\nAfter the advance is applied, the remaining ${formatCurrencyUSD(netPayment)} will be paid to you once this payment clears the account.\n`
     : '';
 
   const subject = `Commission Payment Received — ${dealName} (${paymentName})`;
@@ -146,6 +157,41 @@ function buildHtmlBody(bodyText: string, signatureHtml: string | null): string {
   const sigBlock = signatureHtml ? `<br>${signatureHtml}` : '';
   return bodyBlock + sigBlock;
 }
+
+
+/** "Commissions Paid Out: Santos Real Estate Partners LLC" expense account (falls back to any Commissions Paid Out). */
+async function findCommissionsPaidOutAccount(connection: any): Promise<{ id: string; name: string }> {
+  type AcctQ = { QueryResponse: { Account?: Array<{ Id: string; Name: string; FullyQualifiedName: string }> } };
+  const q1 = encodeURIComponent("SELECT * FROM Account WHERE FullyQualifiedName LIKE '%Commissions Paid Out%Santos Real Estate%' AND Active = true");
+  const r1 = await qbApiRequest<AcctQ>(connection, 'GET', `query?query=${q1}`);
+  const hit = r1.QueryResponse.Account?.[0];
+  if (hit) return { id: hit.Id, name: hit.FullyQualifiedName || hit.Name };
+  const q2 = encodeURIComponent("SELECT * FROM Account WHERE Name LIKE '%Commissions Paid Out%' AND Active = true");
+  const r2 = await qbApiRequest<AcctQ>(connection, 'GET', `query?query=${q2}`);
+  const all = r2.QueryResponse.Account || [];
+  const acct = all.find((x) => (x.FullyQualifiedName || x.Name || '').toLowerCase().includes('santos')) || all[0];
+  if (!acct) throw new Error('Could not find "Commissions Paid Out: Santos Real Estate Partners LLC" account in QuickBooks. Please create this expense account first.');
+  return { id: acct.Id, name: acct.FullyQualifiedName || acct.Name };
+}
+
+/** Next OVIS-### doc number (sequence lives in qb_commission_entry — record every entity you create). */
+async function nextOvisDocNumber(supabase: any): Promise<string> {
+  const { data: maxEntry } = await supabase
+    .from('qb_commission_entry')
+    .select('qb_doc_number')
+    .like('qb_doc_number', 'OVIS-%')
+    .order('qb_doc_number', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  let n = 100;
+  const m = maxEntry?.qb_doc_number?.match(/OVIS-(\d+)/);
+  if (m) n = parseInt(m[1], 10) + 1;
+  return `OVIS-${n}`;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const todayEastern = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+const OPERATING_BANK_ACCOUNT_ID = '256'; // Oculus Operating (BofA) — same as CASH_CONFIG.OPERATING_QB_ACCOUNT_ID
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -218,6 +264,8 @@ serve(async (req) => {
         broker_id,
         split_broker_total,
         paid,
+        arty_advance_applied_usd,
+        arty_advance_applied_date,
         paid_date,
         payment:payment_id (
           id,
@@ -322,6 +370,319 @@ serve(async (req) => {
     console.log(`[ProcessArtyCommission] Draw balance: $${drawBalance}, Credit applied: $${creditApplied}, Draw after: $${drawAfter}, Net payment: $${netPayment}`);
 
     // If preview_only, return the breakdown + rendered email template without creating anything
+    // Sends the commission email; returns whether it went. Never throws.
+    const sendArtyEmail = async (v: { creditApplied: number; drawAfter: number; netPayment: number }): Promise<boolean> => {
+      const { creditApplied, drawAfter, netPayment } = v;
+      let emailSent = false;
+      try {
+        // Get broker email from user table (broker table doesn't have email)
+        const { data: userData } = await supabase
+          .from('user')
+          .select('email')
+          .ilike('name', `%${broker.name}%`)
+          .single();
+        const brokerEmail = userData?.email;
+
+        if (brokerEmail) {
+          // Get Gmail connection
+          const { data: gmailConn } = await supabase
+            .from('gmail_connection')
+            .select('*')
+            .eq('send_only', false)
+            .eq('user_id', internalUserId)
+            .eq('is_active', true)
+            .single();
+
+          if (gmailConn) {
+            let accessToken = gmailConn.access_token;
+
+            if (isTokenExpired(gmailConn.token_expires_at)) {
+              const clientId = Deno.env.get('GOOGLE_CLIENT_ID')!;
+              const clientSecret = Deno.env.get('GOOGLE_CLIENT_SECRET')!;
+              const refreshResult = await refreshAccessToken(gmailConn.refresh_token, clientId, clientSecret);
+              accessToken = refreshResult.access_token;
+
+              await supabase
+                .from('gmail_connection')
+                .update({
+                  access_token: accessToken,
+                  token_expires_at: new Date(Date.now() + refreshResult.expires_in * 1000).toISOString(),
+                })
+                .eq('id', gmailConn.id);
+            }
+
+            // Get sender name
+            const { data: senderData } = await supabase
+              .from('user')
+              .select('name, first_name, last_name')
+              .eq('id', internalUserId)
+              .single();
+
+            const senderName = senderData?.first_name && senderData?.last_name
+              ? `${senderData.first_name} ${senderData.last_name}`
+              : senderData?.name || 'OVIS';
+
+            // Look up the calling user's default signature; it gets appended as HTML below.
+            const { data: sigData } = await supabase
+              .from('user_email_signature')
+              .select('signature_html')
+              .eq('user_id', internalUserId)
+              .eq('is_default', true)
+              .maybeSingle();
+            const signatureHtml = sigData?.signature_html || null;
+
+            // Render the default subject/body using the shared template; the caller can
+            // override either by passing email_overrides (from the preview-and-send modal).
+            const { subject: defaultSubject, bodyText: defaultBodyText } = renderArtyEmail({
+              brokerFirstName: broker.name.split(' ')[0],
+              dealName,
+              paymentName,
+              grossCommission,
+              drawBefore: drawBalance,
+              creditApplied,
+              drawAfter,
+              netPayment,
+            });
+
+            const overrides = request.email_overrides || {};
+            const toList = overrides.to && overrides.to.length > 0 ? overrides.to : [brokerEmail];
+            const ccList = overrides.cc !== undefined ? overrides.cc : DEFAULT_CC;
+            const subject = overrides.subject ?? defaultSubject;
+            const bodyText = overrides.body_text ?? defaultBodyText;
+            const bodyHtml = buildHtmlBody(bodyText, signatureHtml);
+
+            await sendEmail(
+              accessToken,
+              gmailConn.google_email,
+              {
+                to: toList,
+                cc: ccList && ccList.length > 0 ? ccList : undefined,
+                subject,
+                bodyText,
+                bodyHtml,
+                fromName: senderName,
+              }
+            );
+
+            emailSent = true;
+            console.log(`[ProcessArtyCommission] Email sent to ${toList.join(', ')}${ccList && ccList.length > 0 ? ` (cc: ${ccList.join(', ')})` : ''}`);
+          }
+        }
+      } catch (emailErr) {
+        console.error('[ProcessArtyCommission] Email failed:', emailErr);
+        // Don't fail the whole operation for email
+      }
+      return emailSent;
+    };
+
+    // ========================================================================
+    // Two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md)
+    //   apply_advance       -> full-split Bill + VendorCredit (Dr A/P, Cr draw) applied to it by a $0
+    //                          BillPayment. Bill stays open for the net. Split NOT marked paid unless $0 left.
+    //   record_net_payment  -> BillPayment from Operating for the cash paid (partials allowed).
+    //                          Split marked paid when applied + net payments cover it.
+    // ========================================================================
+    const { data: netRows, error: netErr } = await supabase
+      .from('payment_split_net_payment')
+      .select('amount, paid_date, method')
+      .eq('payment_split_id', request.payment_split_id);
+    if (netErr) throw new Error(`Could not read net payments: ${netErr.message}`);
+    const netPaidSoFar = round2((netRows || []).reduce((t: number, r: any) => t + Number(r.amount || 0), 0));
+    const advanceAppliedSoFar = splitData.arty_advance_applied_usd === null ? null : Number(splitData.arty_advance_applied_usd);
+    const remainingNow = round2(grossCommission - (advanceAppliedSoFar ?? 0) - netPaidSoFar);
+    const defaultAdvance = round2(Math.max(0, Math.min(grossCommission, drawBalance)));
+
+    const twoStepState = {
+      split_amount: grossCommission,
+      advance_balance: drawBalance,
+      default_advance: defaultAdvance,
+      advance_applied: advanceAppliedSoFar,
+      advance_applied_date: splitData.arty_advance_applied_date ?? null,
+      net_paid: netPaidSoFar,
+      remaining: remainingNow,
+    };
+
+    const findSplitBill = async () => {
+      const { data } = await supabase
+        .from('qb_commission_entry')
+        .select('id, qb_entity_id, amount')
+        .eq('payment_split_id', request.payment_split_id)
+        .eq('qb_entity_type', 'Bill')
+        .eq('status', 'created')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      return data as { id: string; qb_entity_id: string; amount: number } | null;
+    };
+
+    const markSplitPaid = async (paidDate: string) => {
+      const r = docsGreen
+        ? await supabase.from('payment_split').update({ paid: true, paid_date: paidDate }).eq('id', request.payment_split_id)
+        : await supabase.rpc('mark_split_paid_with_override', {
+            p_split_id: request.payment_split_id, p_reason: overrideReason, p_paid_date: paidDate,
+            p_acted_by: user.id, p_via: 'process-arty-commission',
+          });
+      if (r.error) throw new Error(`QuickBooks entries were created, but the split could not be marked paid: ${r.error.message}`);
+    };
+
+    const recordEntry = async (row: Record<string, unknown>) => {
+      const { error } = await supabase.from('qb_commission_entry').insert({
+        payment_split_id: request.payment_split_id,
+        commission_mapping_id: mapping.id,
+        status: 'created',
+        created_by_id: internalUserId,
+        ...row,
+      });
+      if (error) console.error('[ProcessArtyCommission] Failed to record qb_commission_entry row:', error);
+    };
+
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+
+    if (request.action === 'apply_advance') {
+      if (splitData.paid) throw new Error('This split is already marked paid.');
+      if (advanceAppliedSoFar !== null) {
+        throw new Error(`An advance of $${advanceAppliedSoFar.toFixed(2)} was already applied on ${splitData.arty_advance_applied_date}. Undo it in QBO first if it needs to change.`);
+      }
+      const amount = round2(request.amount ?? defaultAdvance);
+      const maxAdvance = round2(Math.max(0, Math.min(grossCommission, drawBalance)));
+      if (!(amount >= 0) || amount > maxAdvance + 0.005) {
+        throw new Error(`Advance applied must be between $0.00 and $${maxAdvance.toFixed(2)} (min of split $${grossCommission.toFixed(2)} and advance balance $${drawBalance.toFixed(2)}).`);
+      }
+      const txnDate = request.date || todayEastern();
+      const vendor = await findOrCreateVendor(connection, 'Santos Real Estate Partners LLC');
+      const expense = await findCommissionsPaidOutAccount(connection);
+
+      // Bill for the FULL split — the advance is applied to it as a credit, the net stays open.
+      let bill = await findSplitBill();
+      if (!bill) {
+        const created = await createBill(connection, {
+          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
+          TxnDate: txnDate,
+          Line: [{
+            Amount: grossCommission,
+            DetailType: 'AccountBasedExpenseLineDetail',
+            AccountBasedExpenseLineDetail: { AccountRef: { value: expense.id, name: expense.name } },
+            Description: `Commission split - ${dealName} - ${paymentName}`,
+          }],
+          PrivateNote: `OVIS: Arty split ${dealName} - ${paymentName}. Full split $${grossCommission.toFixed(2)}; advance offset is applied as a vendor credit, the rest is paid against this Bill.`,
+        });
+        await recordEntry({ qb_entity_type: 'Bill', qb_entity_id: created.Id, qb_doc_number: created.DocNumber || null, amount: grossCommission, transaction_date: txnDate });
+        bill = { id: '', qb_entity_id: created.Id, amount: grossCommission };
+      }
+
+      let vendorCredit: { Id: string; DocNumber?: string } | null = null;
+      let creditPayment: { Id: string } | null = null;
+      if (amount > 0) {
+        const docNumber = await nextOvisDocNumber(supabase);
+        vendorCredit = await createVendorCredit(connection, {
+          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
+          TxnDate: txnDate,
+          DocNumber: docNumber,
+          Line: [{
+            Amount: amount,
+            DetailType: 'AccountBasedExpenseLineDetail',
+            AccountBasedExpenseLineDetail: { AccountRef: { value: mapping.qb_credit_account_id, name: mapping.qb_credit_account_name || '' } },
+            Description: `Draw advance applied - ${dealName} - ${paymentName}`,
+          }],
+          PrivateNote: `OVIS: applies $${amount.toFixed(2)} of Arty's draw advance (balance $${drawBalance.toFixed(2)} -> $${round2(drawBalance - amount).toFixed(2)}) to Bill ${bill.qb_entity_id}.`,
+        });
+        await recordEntry({ qb_entity_type: 'VendorCredit', qb_entity_id: vendorCredit.Id, qb_doc_number: vendorCredit.DocNumber || docNumber, amount, transaction_date: txnDate });
+
+        // $0 BillPayment linking Bill + VendorCredit = apply the credit to the Bill (no cash moves).
+        creditPayment = await createBillPayment(connection, {
+          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
+          PayType: 'Check',
+          CheckPayment: { BankAccountRef: { value: OPERATING_BANK_ACCOUNT_ID } },
+          TotalAmt: 0,
+          TxnDate: txnDate,
+          PrivateNote: `OVIS: advance credit applied to Arty split Bill - ${dealName} - ${paymentName}`,
+          Line: [
+            { Amount: amount, LinkedTxn: [{ TxnId: bill.qb_entity_id, TxnType: 'Bill' }] },
+            { Amount: amount, LinkedTxn: [{ TxnId: vendorCredit.Id, TxnType: 'VendorCredit' }] },
+          ],
+        });
+        await recordEntry({ qb_entity_type: 'BillPayment', qb_entity_id: creditPayment.Id, qb_doc_number: null, amount: 0, transaction_date: txnDate });
+      }
+
+      const { error: upErr } = await supabase
+        .from('payment_split')
+        .update({ arty_advance_applied_usd: amount, arty_advance_applied_date: txnDate })
+        .eq('id', request.payment_split_id);
+      if (upErr) throw new Error(`QuickBooks entries were created, but the advance could not be recorded on the split: ${upErr.message}`);
+
+      const remaining = round2(grossCommission - amount - netPaidSoFar);
+      // $0 left after the advance: nothing to pay, so the split is paid (Bill is fully credited).
+      const autoPaid = remaining <= 0.005;
+      if (autoPaid) await markSplitPaid(txnDate);
+
+      const emailSent = request.skip_email ? false : await sendArtyEmail({ creditApplied: amount, drawAfter: round2(drawBalance - amount), netPayment: Math.max(0, remaining) });
+
+      return json({
+        success: true,
+        action: 'apply_advance',
+        ...twoStepState,
+        advance_applied: amount,
+        advance_applied_date: txnDate,
+        remaining: Math.max(0, remaining),
+        marked_paid: autoPaid,
+        bill: { id: bill.qb_entity_id },
+        vendor_credit: vendorCredit ? { id: vendorCredit.Id, doc_number: vendorCredit.DocNumber } : undefined,
+        credit_bill_payment: creditPayment ? { id: creditPayment.Id } : undefined,
+        email_sent: emailSent,
+      });
+    }
+
+    if (request.action === 'record_net_payment') {
+      if (splitData.paid) throw new Error('This split is already marked paid.');
+      if (advanceAppliedSoFar === null) throw new Error('Apply the advance first (step 1), even if the amount is $0.');
+      const method = request.method;
+      if (!method || !['payroll', 'check', 'ach'].includes(method)) throw new Error('method must be payroll, check or ach');
+      const amount = round2(Number(request.amount));
+      if (!(amount > 0) || amount > remainingNow + 0.005) {
+        throw new Error(`Net payment must be more than $0.00 and at most the $${remainingNow.toFixed(2)} still owed.`);
+      }
+      const paidDate = request.date || todayEastern();
+      const bill = await findSplitBill();
+      if (!bill) throw new Error('No QBO Bill is recorded for this split. Re-run "Apply advance".');
+      const vendor = await findOrCreateVendor(connection, 'Santos Real Estate Partners LLC');
+
+      const payment = await createBillPayment(connection, {
+        VendorRef: { value: vendor.Id, name: vendor.DisplayName },
+        PayType: 'Check',
+        CheckPayment: { BankAccountRef: { value: OPERATING_BANK_ACCOUNT_ID } },
+        TotalAmt: amount,
+        TxnDate: paidDate,
+        PrivateNote: `OVIS: net paid to Arty by ${method} - ${dealName} - ${paymentName}`,
+        Line: [{ Amount: amount, LinkedTxn: [{ TxnId: bill.qb_entity_id, TxnType: 'Bill' }] }],
+      });
+      await recordEntry({ qb_entity_type: 'BillPayment', qb_entity_id: payment.Id, qb_doc_number: null, amount, transaction_date: paidDate });
+
+      const { error: insErr } = await supabase.from('payment_split_net_payment').insert({
+        payment_split_id: request.payment_split_id,
+        paid_date: paidDate,
+        amount,
+        method,
+        qb_bill_payment_id: payment.Id,
+        created_by_id: internalUserId,
+      });
+      if (insErr) throw new Error(`QBO BillPayment ${payment.Id} was created, but the payment could not be recorded in OVIS: ${insErr.message}`);
+
+      const remaining = round2(remainingNow - amount);
+      const fullyPaid = remaining <= 0.005;
+      if (fullyPaid) await markSplitPaid(paidDate);
+
+      return json({
+        success: true,
+        action: 'record_net_payment',
+        ...twoStepState,
+        net_paid: round2(netPaidSoFar + amount),
+        remaining: Math.max(0, remaining),
+        marked_paid: fullyPaid,
+        bill_payment: { id: payment.Id },
+      });
+    }
+
     if (request.preview_only) {
       // Look up Arty's email so the modal can show a real preview
       const { data: brokerUserData } = await supabase
@@ -340,15 +701,19 @@ serve(async (req) => {
         .maybeSingle();
       const signatureHtml = sigData?.signature_html || null;
 
+      // Two-step: preview the email for the advance amount the user typed (default min(split, advance)).
+      const pApplied = typeof request.amount === 'number' ? round2(Math.max(0, Math.min(request.amount, grossCommission, drawBalance))) : creditApplied;
+      const pDrawAfter = round2(Math.max(0, drawBalance - pApplied));
+      const pNet = round2(Math.max(0, grossCommission - pApplied - netPaidSoFar));
       const { subject: previewSubject, bodyText: previewBody } = renderArtyEmail({
         brokerFirstName: broker.name.split(' ')[0],
         dealName,
         paymentName,
         grossCommission,
         drawBefore: drawBalance,
-        creditApplied,
-        drawAfter,
-        netPayment,
+        creditApplied: pApplied,
+        drawAfter: pDrawAfter,
+        netPayment: pNet,
       });
 
       const previewResult: ProcessCommissionResult = {
@@ -359,14 +724,15 @@ serve(async (req) => {
         gross_commission: grossCommission,
         draw_balance: drawBalance,
         draw_before: drawBalance,
-        credit_applied: creditApplied,
-        draw_after: drawAfter,
-        net_payment: netPayment,
+        credit_applied: pApplied,
+        draw_after: pDrawAfter,
+        net_payment: pNet,
         arty_email: artyEmail ?? undefined,
         default_cc: DEFAULT_CC,
         email_subject: previewSubject,
         email_body_text: previewBody,
         email_signature_html: signatureHtml ?? undefined,
+        two_step: twoStepState,
       };
 
       return new Response(
@@ -379,45 +745,8 @@ serve(async (req) => {
     // STEP 3: Look up "Commissions Paid Out: Santos Real Estate Partners LLC" account
     // This account is used for BOTH the JE debit and the Bill
     // ========================================================================
-    const commissionsPaidOutQuery = encodeURIComponent("SELECT * FROM Account WHERE FullyQualifiedName LIKE '%Commissions Paid Out%Santos Real Estate%' AND Active = true");
-    const accountSearchResult = await qbApiRequest<{ QueryResponse: { Account?: Array<{ Id: string; Name: string; FullyQualifiedName: string }> } }>(
-      connection,
-      'GET',
-      `query?query=${commissionsPaidOutQuery}`
-    );
+    const { id: commissionsPaidOutAccountId, name: commissionsPaidOutAccountName } = await findCommissionsPaidOutAccount(connection);
 
-    let commissionsPaidOutAccountId: string;
-    let commissionsPaidOutAccountName: string;
-
-    if (accountSearchResult.QueryResponse.Account && accountSearchResult.QueryResponse.Account.length > 0) {
-      const account = accountSearchResult.QueryResponse.Account[0];
-      commissionsPaidOutAccountId = account.Id;
-      commissionsPaidOutAccountName = account.FullyQualifiedName || account.Name;
-      console.log(`[ProcessArtyCommission] Found Commissions Paid Out account: ${commissionsPaidOutAccountName} (${commissionsPaidOutAccountId})`);
-    } else {
-      // Fallback: try searching for just "Commissions Paid Out"
-      const fallbackQuery = encodeURIComponent("SELECT * FROM Account WHERE Name LIKE '%Commissions Paid Out%' AND Active = true");
-      const fallbackResult = await qbApiRequest<{ QueryResponse: { Account?: Array<{ Id: string; Name: string; FullyQualifiedName: string }> } }>(
-        connection,
-        'GET',
-        `query?query=${fallbackQuery}`
-      );
-
-      if (fallbackResult.QueryResponse.Account && fallbackResult.QueryResponse.Account.length > 0) {
-        // Look for one that has Santos in the name
-        const santosAccount = fallbackResult.QueryResponse.Account.find(a =>
-          a.FullyQualifiedName?.toLowerCase().includes('santos') || a.Name?.toLowerCase().includes('santos')
-        );
-        const account = santosAccount || fallbackResult.QueryResponse.Account[0];
-        commissionsPaidOutAccountId = account.Id;
-        commissionsPaidOutAccountName = account.FullyQualifiedName || account.Name;
-        console.log(`[ProcessArtyCommission] Found Commissions Paid Out account (fallback): ${commissionsPaidOutAccountName} (${commissionsPaidOutAccountId})`);
-      } else {
-        throw new Error('Could not find "Commissions Paid Out: Santos Real Estate Partners LLC" account in QuickBooks. Please create this expense account first.');
-      }
-    }
-
-    // Generate doc number
     const { data: maxEntry } = await supabase
       .from('qb_commission_entry')
       .select('qb_doc_number')
@@ -572,108 +901,7 @@ serve(async (req) => {
     // ========================================================================
     // STEP 6: Send email notification
     // ========================================================================
-    let emailSent = false;
-
-    if (!request.skip_email) {
-      try {
-        // Get broker email from user table (broker table doesn't have email)
-        const { data: userData } = await supabase
-          .from('user')
-          .select('email')
-          .ilike('name', `%${broker.name}%`)
-          .single();
-        const brokerEmail = userData?.email;
-
-        if (brokerEmail) {
-          // Get Gmail connection
-          const { data: gmailConn } = await supabase
-            .from('gmail_connection')
-            .select('*')
-            .eq('send_only', false)
-            .eq('user_id', internalUserId)
-            .eq('is_active', true)
-            .single();
-
-          if (gmailConn) {
-            let accessToken = gmailConn.access_token;
-
-            if (isTokenExpired(gmailConn.token_expires_at)) {
-              const clientId = Deno.env.get('GOOGLE_CLIENT_ID')!;
-              const clientSecret = Deno.env.get('GOOGLE_CLIENT_SECRET')!;
-              const refreshResult = await refreshAccessToken(gmailConn.refresh_token, clientId, clientSecret);
-              accessToken = refreshResult.access_token;
-
-              await supabase
-                .from('gmail_connection')
-                .update({
-                  access_token: accessToken,
-                  token_expires_at: new Date(Date.now() + refreshResult.expires_in * 1000).toISOString(),
-                })
-                .eq('id', gmailConn.id);
-            }
-
-            // Get sender name
-            const { data: senderData } = await supabase
-              .from('user')
-              .select('name, first_name, last_name')
-              .eq('id', internalUserId)
-              .single();
-
-            const senderName = senderData?.first_name && senderData?.last_name
-              ? `${senderData.first_name} ${senderData.last_name}`
-              : senderData?.name || 'OVIS';
-
-            // Look up the calling user's default signature; it gets appended as HTML below.
-            const { data: sigData } = await supabase
-              .from('user_email_signature')
-              .select('signature_html')
-              .eq('user_id', internalUserId)
-              .eq('is_default', true)
-              .maybeSingle();
-            const signatureHtml = sigData?.signature_html || null;
-
-            // Render the default subject/body using the shared template; the caller can
-            // override either by passing email_overrides (from the preview-and-send modal).
-            const { subject: defaultSubject, bodyText: defaultBodyText } = renderArtyEmail({
-              brokerFirstName: broker.name.split(' ')[0],
-              dealName,
-              paymentName,
-              grossCommission,
-              drawBefore: drawBalance,
-              creditApplied,
-              drawAfter,
-              netPayment,
-            });
-
-            const overrides = request.email_overrides || {};
-            const toList = overrides.to && overrides.to.length > 0 ? overrides.to : [brokerEmail];
-            const ccList = overrides.cc !== undefined ? overrides.cc : DEFAULT_CC;
-            const subject = overrides.subject ?? defaultSubject;
-            const bodyText = overrides.body_text ?? defaultBodyText;
-            const bodyHtml = buildHtmlBody(bodyText, signatureHtml);
-
-            await sendEmail(
-              accessToken,
-              gmailConn.google_email,
-              {
-                to: toList,
-                cc: ccList && ccList.length > 0 ? ccList : undefined,
-                subject,
-                bodyText,
-                bodyHtml,
-                fromName: senderName,
-              }
-            );
-
-            emailSent = true;
-            console.log(`[ProcessArtyCommission] Email sent to ${toList.join(', ')}${ccList && ccList.length > 0 ? ` (cc: ${ccList.join(', ')})` : ''}`);
-          }
-        }
-      } catch (emailErr) {
-        console.error('[ProcessArtyCommission] Email failed:', emailErr);
-        // Don't fail the whole operation for email
-      }
-    }
+    const emailSent = request.skip_email ? false : await sendArtyEmail({ creditApplied, drawAfter, netPayment });
 
     const duration = Date.now() - startTime;
     console.log(`[ProcessArtyCommission] Completed in ${duration}ms`);

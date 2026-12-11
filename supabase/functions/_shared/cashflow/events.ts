@@ -17,7 +17,7 @@ import { BUDGET_CONFIG, buildBudgetEvents, buildPayrollEvents } from './budget.t
 /** One row of "Money owed out": money in the bank that belongs to someone else. */
 export interface OwedItem {
   key: string;
-  type: 'referral' | 'split' | 'split_bill';
+  type: 'referral' | 'split' | 'split_bill' | 'arty_split';
   payee: string;
   deal: string;
   dealId: string | null;
@@ -25,8 +25,10 @@ export interface OwedItem {
   splitId: string | null;
   /** Cash still to pay (Arty splits: net of any advance recouped). */
   amount: number;
-  /** Arty advance recouped against this split (0 otherwise). */
+  /** Arty advance recouped against this split (0 otherwise). For 'arty_split' with the advance applied, the recorded amount. */
   recouped: number;
+  /** 'arty_split' only: advance applied (step 1 done) and net cash already paid (partials). */
+  arty?: { advanceApplied: number | null; netPaid: number; split: number };
   receivedDate: string | null;
   daysHeld: number | null;
   /** Stored planned date (null = default). */
@@ -389,6 +391,43 @@ export function buildCashEvents(
     const p = paymentById.get(s.payment_id);
     if (!p || !p.payment_received) continue;
     if (isBorDeal(p.deal)) continue; // BOR: Mike/Arty get nothing; the outside share is owed in step 2
+    // Arty two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md): once the advance is applied, the remaining
+    // balance is owed until the net is paid — no lookback cut-off, and no further advance recoup
+    // (the QBO advance balance already reflects the applied amount).
+    const artyApplied = s.broker_id === BROKER_IDS.arty && s.arty_advance_applied_usd !== null;
+    if (artyApplied) {
+      const split = Number(s.split_broker_total);
+      const applied = Number(s.arty_advance_applied_usd) || 0;
+      const netPaid = data.splitNetPaid.get(s.id) || 0;
+      const remaining = Math.round((split - applied - netPaid) * 100) / 100;
+      if (!(remaining > 0.005)) continue;
+      const date = s.planned_pay_date && s.planned_pay_date > today ? s.planned_pay_date : brokerPayoutDate(s.broker_id, today);
+      raw.push({
+        date,
+        kind: 'split_owed',
+        label: `Arty split owed — ${dealLabel(p)}`,
+        amount: -remaining,
+        detail: `Split ${fmt2(split)} − advance applied ${fmt2(applied)}${netPaid > 0 ? ` − net paid ${fmt2(netPaid)}` : ''}`,
+        dealId: p.deal_id,
+      });
+      owed.push({
+        key: `split-${s.id}`,
+        type: 'arty_split',
+        payee: data.brokerNames.get(s.broker_id) || 'Arty',
+        deal: dealLabel(p),
+        dealId: p.deal_id,
+        paymentId: p.id,
+        splitId: s.id,
+        amount: remaining,
+        recouped: applied,
+        arty: { advanceApplied: applied, netPaid, split },
+        receivedDate: p.payment_received_date,
+        daysHeld: held(p),
+        plannedDate: s.planned_pay_date,
+        effectiveDate: date,
+      });
+      continue;
+    }
     if (!receivedRecently(p)) {
       legacySplit++;
       continue;
@@ -399,7 +438,7 @@ export function buildCashEvents(
     const ev: CashEvent = {
       date,
       kind: 'split_owed',
-      label: `${broker} split owed — ${dealLabel(p)}`,
+      label: `${s.broker_id === BROKER_IDS.arty ? 'Arty' : broker} split owed — ${dealLabel(p)}`,
       amount: -split,
       dealId: p.deal_id,
       artySplit: s.broker_id === BROKER_IDS.arty ? split : undefined,
@@ -407,9 +446,10 @@ export function buildCashEvents(
     raw.push(ev);
     const key = `split-${s.id}`;
     owedEvent.set(key, ev);
+    const isArty = s.broker_id === BROKER_IDS.arty;
     owed.push({
       key,
-      type: 'split',
+      type: isArty ? 'arty_split' : 'split',
       payee: broker,
       deal: dealLabel(p),
       dealId: p.deal_id,
@@ -417,6 +457,7 @@ export function buildCashEvents(
       splitId: s.id,
       amount: split,
       recouped: 0,
+      arty: isArty ? { advanceApplied: null, netPaid: 0, split } : undefined,
       receivedDate: p.payment_received_date,
       daysHeld: held(p),
       plannedDate: s.planned_pay_date,
@@ -431,6 +472,8 @@ export function buildCashEvents(
     if (b.qb_open_balance !== null && !(Number(b.qb_open_balance) > 0)) continue;
     const split = data.billSplits.get(b.payment_split_id);
     if (!split || split.broker_id === BROKER_IDS.mike) continue;
+    // Arty two-step: the split's own row (step 3) carries the open balance until it's paid in full.
+    if (!split.paid && split.arty_advance_applied_usd !== null) continue;
     const amount = b.qb_open_balance !== null ? Number(b.qb_open_balance) : Number(b.amount) || 0;
     if (b.exclude_from_calendar) {
       excludedBills.count++;

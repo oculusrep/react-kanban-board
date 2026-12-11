@@ -22,6 +22,8 @@ interface ArtyCommissionPreviewResponse {
   email_subject?: string;
   email_body_text?: string;
   email_signature_html?: string;
+  /** Two-step paid state (docs/ARTY_SPLIT_TWO_STEP_PAID.md). */
+  two_step?: { split_amount: number; advance_balance: number; default_advance: number; net_paid: number };
   error?: string;
 }
 
@@ -36,6 +38,11 @@ interface ArtyCommissionProcessResponse {
   journal_entry?: { id: string; doc_number: string };
   bill?: { id: string; doc_number: string };
   email_sent?: boolean;
+  /** apply_advance result */
+  advance_applied?: number;
+  remaining?: number;
+  marked_paid?: boolean;
+  vendor_credit?: { id: string; doc_number?: string };
   error?: string;
 }
 
@@ -43,6 +50,8 @@ interface ArtyCommissionEmailModalProps {
   paymentSplitId: string;
   /** Admin's Deal Docs override reason; the function logs it and marks the split paid past the gate. */
   dealDocsOverrideReason?: string | null;
+  /** 'apply_advance' = step 1 of the two-step paid flow (does not mark paid unless $0 is left). */
+  mode?: 'legacy' | 'apply_advance';
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -59,9 +68,18 @@ const parseEmailList = (raw: string): string[] =>
 const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
   paymentSplitId,
   dealDocsOverrideReason,
+  mode = 'legacy',
   onClose,
   onSuccess,
 }) => {
+  const isApply = mode === 'apply_advance';
+  const today = (() => {
+    const n = new Date();
+    return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+  })();
+  const [applyAmount, setApplyAmount] = useState<string>('');
+  const [applyDate, setApplyDate] = useState<string>(today);
+  const [previewAmount, setPreviewAmount] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [preview, setPreview] = useState<ArtyCommissionPreviewResponse | null>(null);
@@ -82,7 +100,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
       setLoadError(null);
       try {
         const { data, error } = await supabase.functions.invoke('process-arty-commission', {
-          body: { payment_split_id: paymentSplitId, preview_only: true },
+          body: { payment_split_id: paymentSplitId, preview_only: true, ...(previewAmount !== null ? { amount: previewAmount } : {}) },
         });
         if (cancelled) return;
         if (error) throw new Error(error.message);
@@ -90,6 +108,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
 
         const p = data as ArtyCommissionPreviewResponse;
         setPreview(p);
+        if (previewAmount === null) setApplyAmount((p.credit_applied ?? 0).toFixed(2));
         // Dev safety: in non-prod, default "To" to mike@ so test runs don't ship to Arty.
         // Production still defaults to Arty's address from the broker user lookup.
         const defaultTo = import.meta.env.PROD
@@ -110,7 +129,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [paymentSplitId]);
+  }, [paymentSplitId, previewAmount]);
 
   const handleSend = async () => {
     const toList = parseEmailList(toField);
@@ -126,6 +145,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
       const { data, error } = await supabase.functions.invoke('process-arty-commission', {
         body: {
           payment_split_id: paymentSplitId,
+          ...(isApply ? { action: 'apply_advance', amount: Math.round(Number(applyAmount) * 100) / 100, date: applyDate } : {}),
           ...(dealDocsOverrideReason ? { deal_docs_override_reason: dealDocsOverrideReason } : {}),
           email_overrides: {
             to: toList,
@@ -164,7 +184,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
         <div className="relative bg-white rounded-lg shadow-xl max-w-2xl w-full">
           <div className="p-6">
             <h3 className="text-lg font-semibold text-gray-900 mb-4">
-              {showResultView ? 'Commission Processed' : "Process Arty's Commission"}
+              {showResultView ? (isApply ? 'Advance Applied' : 'Commission Processed') : isApply ? "Step 1 — Apply Arty's Advance" : "Process Arty's Commission"}
             </h3>
 
             {isLoading && (
@@ -196,8 +216,18 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                 {result.success ? (
                   <>
                     <p className="text-green-800 font-medium mb-3">
-                      Commission processed and email sent!
+                      {isApply
+                        ? result.marked_paid
+                          ? 'Advance covered the whole split — marked paid.'
+                          : `Advance applied. ${formatCurrency(result.remaining ?? 0)} still owed to Arty.`
+                        : 'Commission processed and email sent!'}
                     </p>
+                    {isApply && result.vendor_credit && (
+                      <div className="flex justify-between text-sm">
+                        <span className="text-green-700">Vendor credit (applied to Bill):</span>
+                        <span className="font-mono text-green-900">#{result.vendor_credit.doc_number || result.vendor_credit.id}</span>
+                      </div>
+                    )}
                     <div className="space-y-2 text-sm">
                       {result.journal_entry && (
                         <div className="flex justify-between">
@@ -219,8 +249,8 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                       </div>
                       <div className="pt-2 border-t border-green-200 mt-2">
                         <div className="flex justify-between font-medium">
-                          <span className="text-green-700">Net Payment:</span>
-                          <span className="text-green-900">{formatCurrency(result.net_payment)}</span>
+                          <span className="text-green-700">{isApply ? 'Still owed (net):' : 'Net Payment:'}</span>
+                          <span className="text-green-900">{formatCurrency(isApply ? result.remaining ?? 0 : result.net_payment)}</span>
                         </div>
                       </div>
                     </div>
@@ -271,11 +301,46 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                       </span>
                     </div>
                     <div className="border-t pt-2 flex justify-between text-base font-semibold">
-                      <span className="text-gray-900">Direct deposit:</span>
+                      <span className="text-gray-900">{isApply ? 'Owed to Arty until net is paid:' : 'Direct deposit:'}</span>
                       <span className="text-emerald-600">{formatCurrency(preview.net_payment)}</span>
                     </div>
                   </div>
                 </div>
+
+                {isApply && (
+                  <div className="flex flex-wrap items-end gap-3 mb-4 p-3 rounded border" style={{ borderColor: '#8FA9C8' }}>
+                    <label className="text-xs font-medium" style={{ color: '#4A6B94' }}>
+                      Advance applied
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={Math.min(preview.gross_commission, preview.draw_before ?? preview.draw_balance)}
+                        value={applyAmount}
+                        onChange={(e) => setApplyAmount(e.target.value)}
+                        onBlur={() => {
+                          const n = Math.round(Number(applyAmount) * 100) / 100;
+                          if (Number.isFinite(n) && n !== preview.credit_applied) setPreviewAmount(n);
+                        }}
+                        className="block mt-1 px-2 py-1 border rounded text-sm w-32 text-right"
+                        style={{ borderColor: '#8FA9C8', color: '#002147' }}
+                      />
+                    </label>
+                    <label className="text-xs font-medium" style={{ color: '#4A6B94' }}>
+                      Date
+                      <input
+                        type="date"
+                        value={applyDate}
+                        onChange={(e) => setApplyDate(e.target.value)}
+                        className="block mt-1 px-2 py-1 border rounded text-sm"
+                        style={{ borderColor: '#8FA9C8', color: '#002147' }}
+                      />
+                    </label>
+                    <div className="text-xs" style={{ color: '#4A6B94' }}>
+                      Default = min(split, advance balance). Lowering it re-renders the email.
+                    </div>
+                  </div>
+                )}
 
                 {!import.meta.env.PROD && (
                   <div className="mb-3 bg-amber-50 border border-amber-200 rounded p-2 text-xs text-amber-800">
@@ -342,6 +407,19 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                   )}
                 </div>
 
+                {isApply ? (
+                <div className="bg-blue-50 rounded-lg p-3 mt-4 text-sm text-blue-800">
+                  <strong>Clicking "Apply advance & send" will:</strong>
+                  <ul className="list-disc ml-5 mt-1 space-y-1">
+                    <li>Create (or reuse) the QBO Bill to Santos Real Estate Partners for the full split, {formatCurrency(preview.gross_commission)}</li>
+                    {Number(applyAmount) > 0 && (
+                      <li>Apply {formatCurrency(Number(applyAmount))} against his advance account as a vendor credit on that Bill — the Bill stays open for {formatCurrency(preview.net_payment)}</li>
+                    )}
+                    <li>Send the email above (from your connected Gmail)</li>
+                    <li>{preview.net_payment > 0.005 ? 'Leave the split unpaid until the net is paid (step 2)' : 'Mark the split paid — nothing is left to pay'}</li>
+                  </ul>
+                </div>
+                ) : (
                 <div className="bg-blue-50 rounded-lg p-3 mt-4 text-sm text-blue-800">
                   <strong>Clicking "Send & Mark Paid" will:</strong>
                   <ul className="list-disc ml-5 mt-1 space-y-1">
@@ -353,6 +431,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                     <li>Mark this payment split as paid</li>
                   </ul>
                 </div>
+                )}
 
                 {processError && (
                   <div className="mt-3 bg-red-50 border border-red-200 rounded p-3 text-sm text-red-800">
@@ -379,7 +458,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                         Sending…
                       </>
                     ) : (
-                      'Send & Mark Paid'
+                      isApply ? 'Apply advance & send' : 'Send & Mark Paid'
                     )}
                   </button>
                 </div>

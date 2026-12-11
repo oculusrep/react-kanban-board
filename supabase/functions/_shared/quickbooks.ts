@@ -924,6 +924,66 @@ export async function createBill(
   }
 }
 
+// ----------------------------------------------------------------------------
+// VendorCredit + BillPayment (Arty split two-step paid, docs/ARTY_SPLIT_TWO_STEP_PAID.md)
+//
+// Pattern: a VendorCredit whose expense line points at the broker's advance (draw) account
+// posts Dr A/P / Cr draw. A BillPayment that links the Bill and the VendorCredit with
+// TotalAmt 0 applies the credit to the Bill, leaving the Bill open for the rest.
+// Reference: https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/billpayment
+//            https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/vendorcredit
+// NOTE: not yet verified against the live docs (host blocked from the build session) — test
+// with one sandbox/minimal call before relying on it.
+// ----------------------------------------------------------------------------
+
+export interface QBVendorCredit {
+  VendorRef: { value: string; name?: string }
+  Line: QBBillLine[]
+  TxnDate?: string
+  DocNumber?: string
+  PrivateNote?: string
+}
+
+export async function createVendorCredit(
+  connection: QBConnection,
+  credit: QBVendorCredit
+): Promise<{ Id: string; DocNumber?: string }> {
+  const result = await qbApiRequest<{ VendorCredit: { Id: string; DocNumber?: string } }>(
+    connection, 'POST', 'vendorcredit', credit
+  )
+  return { Id: result.VendorCredit.Id, DocNumber: result.VendorCredit.DocNumber }
+}
+
+export interface QBBillPaymentInput {
+  VendorRef: { value: string; name?: string }
+  PayType: 'Check'
+  CheckPayment: { BankAccountRef: { value: string; name?: string } }
+  TotalAmt: number
+  TxnDate?: string
+  PrivateNote?: string
+  Line: Array<{ Amount: number; LinkedTxn: Array<{ TxnId: string; TxnType: 'Bill' | 'VendorCredit' }> }>
+}
+
+export async function createBillPayment(
+  connection: QBConnection,
+  payment: QBBillPaymentInput
+): Promise<{ Id: string; DocNumber?: string }> {
+  const result = await qbApiRequest<{ BillPayment: { Id: string; DocNumber?: string } }>(
+    connection, 'POST', 'billpayment', payment
+  )
+  return { Id: result.BillPayment.Id, DocNumber: result.BillPayment.DocNumber }
+}
+
+/** Open balance of a Bill (QBO `Bill.Balance`, read-only). null if the Bill can't be read. */
+export async function getBillBalance(connection: QBConnection, billId: string): Promise<number | null> {
+  try {
+    const r = await qbApiRequest<{ Bill: { Balance?: number } }>(connection, 'GET', `bill/${billId}`)
+    return typeof r.Bill.Balance === 'number' ? r.Bill.Balance : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Get a bill by ID from QuickBooks
  */

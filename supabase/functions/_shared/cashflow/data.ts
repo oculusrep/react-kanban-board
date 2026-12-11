@@ -123,6 +123,9 @@ export interface SplitRow {
   split_broker_total: number | null;
   paid: boolean | null;
   planned_pay_date: string | null;
+  /** Arty two-step paid: advance offset recorded (null = step 1 not done). docs/ARTY_SPLIT_TWO_STEP_PAID.md */
+  arty_advance_applied_usd: number | null;
+  arty_advance_applied_date: string | null;
 }
 
 export interface SplitBillRow {
@@ -160,6 +163,8 @@ export interface CashData extends BudgetData {
   splitBills: SplitBillRow[];
   /** payment_split rows referenced by split Bills (may be on received payments outside `payments`). */
   billSplits: Map<string, SplitRow & { payment_id: string }>;
+  /** payment_split_id → net cash paid so far (Arty two-step paid; partial payments). */
+  splitNetPaid: Map<string, number>;
   openDeals: DealLite[];
   /** deal_id → broker names on its commission_split. */
   dealTeam: Map<string, string[]>;
@@ -304,7 +309,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       (from, to) =>
         supabase
           .from("payment_split")
-          .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date")
+          .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date, arty_advance_applied_usd, arty_advance_applied_date")
           .in("payment_id", chunk)
           .order("id")
           .range(from, to) as any,
@@ -328,12 +333,25 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
   const billSplitRows = await inChunks(billSplitIds, async (chunk) => {
     const { data: rows, error: e } = await supabase
       .from("payment_split")
-      .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date")
+      .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date, arty_advance_applied_usd, arty_advance_applied_date")
       .in("id", chunk);
     if (e) throw e;
     return (rows || []) as SplitRow[];
   });
   const billSplits = new Map(billSplitRows.map((s) => [s.id, s]));
+
+  // Net payments on splits whose advance is applied but that aren't paid in full yet.
+  const partialIds = splits.filter((s) => !s.paid && s.arty_advance_applied_usd !== null).map((s) => s.id);
+  const netRows = await inChunks(partialIds, async (chunk) => {
+    const { data: rows, error: e } = await supabase
+      .from("payment_split_net_payment")
+      .select("payment_split_id, amount")
+      .in("payment_split_id", chunk);
+    if (e) throw e;
+    return (rows || []) as { payment_split_id: string; amount: number }[];
+  });
+  const splitNetPaid = new Map<string, number>();
+  for (const r of netRows) splitNetPaid.set(r.payment_split_id, (splitNetPaid.get(r.payment_split_id) || 0) + Number(r.amount || 0));
 
   const openDeals = await fetchAll<DealLite>(
     (from, to) =>
@@ -431,6 +449,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
     splits,
     splitBills,
     billSplits,
+    splitNetPaid,
     openDeals,
     dealTeam,
     brokerNames,
