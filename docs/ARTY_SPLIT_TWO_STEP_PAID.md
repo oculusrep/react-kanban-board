@@ -7,7 +7,7 @@ Replaces the single Paid checkbox / one-shot **Net Pay** on Arty's `payment_spli
 | Step | What it records | QBO | Split `paid`? |
 |---|---|---|---|
 | **1. Advance applied** | `payment_split.arty_advance_applied_usd` + `_date`. Default = `min(split, advance balance)`, editable (down to $0). | Bill to Santos Real Estate Partners for the **full split** (Commissions Paid Out). VendorCredit for the applied amount, line on the draw account (`1150040000`) → Dr A/P, Cr draw. A **$0 BillPayment** links the Bill and the VendorCredit, applying the credit. Bill stays open for the net. | No — unless nothing is left, then yes (auto). |
-| **2. Net paid to Arty** | A `payment_split_net_payment` row: date, amount, method (payroll / check / ACH). Partials allowed. | BillPayment from Operating (QBO 256) for the amount, linked to the Bill. | Yes once applied + net payments ≥ split. |
+| **2. Net paid to Arty** | A `payment_split_net_payment` row: date, amount, method (payroll / check / ACH). Partials allowed. | **Check / ACH:** BillPayment from Operating (QBO 256) linked to the Bill. **Payroll:** nothing in QBO — the Bill stays open and Mike matches the payroll transaction to it in QBO, as today. | Check/ACH: yes once applied + net ≥ split. Payroll: shows **"Paid via payroll – match in QBO"**; marked paid by the next QBO cash refresh that sees the Bill at Balance 0. |
 
 The step-1 email to Arty goes out with step 1 (same template; wording now says the remainder "will be paid to you").
 
@@ -33,9 +33,23 @@ If the advance had been ≥ $10,000, step 1 applies $10,000, nothing is left, an
 - Schema: `supabase/migrations/20261211131422_arty_split_two_step_paid.sql`.
 - Tests: `node scripts/run-node-tests.mjs cash` (`tests/cash/artySplitTwoStep.test.ts`).
 
+## Undo last step (admin)
+
+"Undo last step" on the panel (admin only, with a confirm) reverses the most recent step:
+
+- **Last net payment:** deletes its QBO BillPayment (check/ACH; payroll rows have none), deletes the OVIS row, and sets the split back to unpaid if it was paid.
+- **Step 1 (no net payments left):** deletes the $0 BillPayment, then the VendorCredit, then the split Bill in QBO (in that order — the payment links the other two), clears `arty_advance_applied_*`, and sets the split unpaid. His QBO advance balance returns to what it was. The step-1 email already sent to Arty is not recalled.
+
+Each QBO entity is marked `voided` in `qb_commission_entry` as it is deleted, so a retry after a partial failure continues where it stopped. An entity already gone from QBO counts as deleted. Undo is exempt from the Deal Docs gate.
+
+## Applied / deployed (2026-12-11)
+
+- Migration `20261211131422_arty_split_two_step_paid` applied and recorded in `schema_migrations`. Applied through the Supabase Management API as one transaction, because `psql` couldn't reach the database from the build session. It also widens `qb_commission_entry.qb_entity_type` to `VendorCredit` and `BillPayment`; the first version of the code would have failed to record those rows.
+- `process-arty-commission` deployed.
+- **Not deployed:** `quickbooks-cash-refresh`, which carries the payroll auto-settle (`_shared/cash-refresh.ts`), and the frontend (merge to `main`). Until the frontend ships, the Payments tab still shows the old checkbox / Net Pay.
+
 ## Open items / caveats
 
 - **QBO calls are not verified against Intuit's docs.** `developer.intuit.com` is blocked from the build session. The VendorCredit + $0 BillPayment pattern (LinkedTxn `Bill` + `VendorCredit`) is the standard way to apply a vendor credit, but run one minimal call (or a sandbox) before the first real split.
-- **Payroll method.** Step 2 always posts a BillPayment from Operating. If the payroll run also books the commission in QBO, cash out is counted twice — either book the payroll line to A/P (clearing the Bill) or skip one side. Needs Mike's call.
-- **No undo in OVIS.** Reversing step 1 or a net payment means deleting the VendorCredit / BillPayment in QBO and clearing the OVIS row by hand.
+- **Payroll + Owed out.** A payroll net payment counts as paid for cash purposes as soon as it's recorded (the cash left through payroll), so the split drops off Owed out even while it waits for the QBO match.
 - Ordering: the migration must be applied **before** the frontend ships — the cash loader selects the new columns and the Cash tab fails to load without them.
