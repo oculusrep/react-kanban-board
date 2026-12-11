@@ -147,8 +147,9 @@ export function pastDuePayments(data: CashData, today: string) {
   return data.payments
     .filter((p: PaymentRow) => isOpenPayment(p) && p.payment_date_estimated && p.payment_date_estimated < today)
     .map((p) => {
-      const company = computeHouseNet(p, 'cash').houseNet;
-      const mike = mikeBy.get(p.id) || 0;
+      const net = computeHouseNet(p, 'cash');
+      const company = net.houseNet;
+      const mike = net.bor ? 0 : mikeBy.get(p.id) || 0; // BOR: Mike $0
       return {
         paymentId: p.id,
         dealId: p.deal_id,

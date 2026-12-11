@@ -887,3 +887,32 @@ next year. From December 2026 it ends at December 2028; from January 2027 it end
   - Tax reserve payments run on the same Jan/Apr/Jun/Sep 15 schedule through 2028.
 - Recurring scheduled payments repeat through 2028 unless they have an end date. Check end dates and
   amounts in the scheduled payments list for anything that will change before then.
+
+## Broker of record (BOR) deals in the cash model (2026-12-11)
+
+Mike's rule: on a BOR deal the full commission is paid into Oculus. **The house keeps the BOR Fee;
+the outside broker is owed gross − BOR Fee. Mike and Arty get $0.** (Confirmed 2026-12-11: on
+Benchmark Payment 1, gross $1,166.67, BOR Fee $291.66 → house $291.66, outside broker $875.01.)
+
+- **Which deals:** transaction type "BOR Referral Fee" (the existing flag, `src/lib/bor.ts`), or
+  "BOR" / "broker of record" in the deal name. No new flag was needed. See `isBorDeal` in
+  `supabase/functions/_shared/cashflow/houseNet.ts`.
+- **BOR Fee per installment:** `payment.bor_fee_usd`, else `deal.bor_fee_usd` — the same rule
+  `quickbooks-create-referral-entry` uses for the pass-through Bill, so the cash model and the
+  check agree.
+- **Modelled like a referral fee** inside `computeHouseNet(..., 'cash')`: the outside share is
+  subtracted until the payment's "Pay Referral Partner" box (`referral_fee_paid`) is checked.
+  `'profit'` mode (Cash Flow Forecast, Broker Splits) is unchanged.
+- **Received, not yet paid out:** a "BOR payout owed" line in Money owed out (Mark paid uses the
+  existing referral disbursement, which writes the BOR pass-through Bill). It is subtracted in
+  Available cash now, the 45-day calendar, the projection and the Owner Cash waterfall
+  (owed-out line).
+- **Expected payments:** cash in = BOR Fee only.
+- **Owner Cash:** BOR lines are `explicit_zero` with a BOR note, never on the missing-split list,
+  and carry a **BOR** tag in deal detail (`bor`, `outside_broker_share` in `get_owner_cash`).
+  The Benchmark and Foxtail entries in `MIKE_SPLIT_INTENTIONALLY_ZERO` were removed; the BOR rule
+  covers them.
+- **Available cash now** (new Cash tab tile, and `get_cash_position.available_cash_now`) = QBO book
+  balance − money owed out (referral fees, BOR payouts, broker splits, open split Bills).
+- **Data to check:** Foxtail Coffee - Acworth (BOR) has a BOR Fee of $0, so the model gives the
+  house nothing and the outside broker the full $15,120 per payment until a fee is entered.

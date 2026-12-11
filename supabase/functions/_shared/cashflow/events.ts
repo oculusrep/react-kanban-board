@@ -1,4 +1,4 @@
-import { computeHouseNet } from './houseNet.ts';
+import { computeHouseNet, isBorDeal } from './houseNet.ts';
 import {
   BROKER_IDS,
   CASH_CONFIG,
@@ -34,6 +34,8 @@ export interface OwedItem {
   /** Date the calendar uses. */
   effectiveDate: string;
   qbBillId?: string;
+  /** BOR payout owed (type 'referral'): outside broker's share = payment − BOR Fee. */
+  bor?: boolean;
 }
 
 /**
@@ -334,7 +336,11 @@ export function buildCashEvents(
   // 2. Referral fees owed on received payments (money in the bank that isn't Oculus's)
   let legacyReferral = 0;
   for (const p of data.payments) {
-    if (!p.payment_received || p.referral_fee_paid || !(Number(p.referral_fee_usd) > 0)) continue;
+    // BOR deals: the outside broker's share (payment − BOR Fee) is owed like a referral fee, and is
+    // marked paid with the same "Pay Referral Partner" box (referral_fee_paid).
+    const bor = computeHouseNet(p, 'cash').bor;
+    const owedAmount = bor ? computeHouseNet(p, 'cash').borOutside : Number(p.referral_fee_usd);
+    if (!p.payment_received || p.referral_fee_paid || !(owedAmount > 0)) continue;
     if (!receivedRecently(p)) {
       legacyReferral++;
       continue;
@@ -345,23 +351,29 @@ export function buildCashEvents(
     const ev: CashEvent = {
       date,
       kind: 'referral_owed',
-      label: deferred
-        ? `Deferred referral – ${p.deal?.deal_name || 'Unknown deal'}`
-        : `Referral fee owed — ${dealLabel(p)}`,
-      amount: -Number(p.referral_fee_usd),
+      label: bor
+        ? `${deferred ? 'Deferred BOR payout' : 'BOR payout owed'} — ${dealLabel(p)}`
+        : deferred
+          ? `Deferred referral – ${p.deal?.deal_name || 'Unknown deal'}`
+          : `Referral fee owed — ${dealLabel(p)}`,
+      amount: -owedAmount,
+      detail: bor ? `Broker of record: payment ${fmt(Number(p.payment_amount) || 0)} − BOR Fee ${fmt((Number(p.payment_amount) || 0) - owedAmount)}` : undefined,
       dealId: p.deal_id,
     };
     raw.push(ev);
     owed.push({
       key: `ref-${p.id}`,
       type: 'referral',
-      payee: p.deal?.referral_payee?.client_name || 'Referral payee not set',
+      payee: bor
+        ? p.deal?.referral_payee?.client_name || p.deal?.client?.client_name || 'BOR payee (deal Client) not set'
+        : p.deal?.referral_payee?.client_name || 'Referral payee not set',
       deal: dealLabel(p),
       dealId: p.deal_id,
       paymentId: p.id,
       splitId: null,
-      amount: Number(p.referral_fee_usd),
+      amount: owedAmount,
       recouped: 0,
+      bor: bor || undefined,
       receivedDate: p.payment_received_date,
       daysHeld: held(p),
       plannedDate: planned,
@@ -376,6 +388,7 @@ export function buildCashEvents(
     if (s.broker_id === BROKER_IDS.mike || s.paid || !(Number(s.split_broker_total) > 0)) continue;
     const p = paymentById.get(s.payment_id);
     if (!p || !p.payment_received) continue;
+    if (isBorDeal(p.deal)) continue; // BOR: Mike/Arty get nothing; the outside share is owed in step 2
     if (!receivedRecently(p)) {
       legacySplit++;
       continue;
@@ -468,7 +481,8 @@ export function buildCashEvents(
   for (const p of data.payments) {
     if (!isOpenPayment(p) || !p.payment_date_estimated) continue;
     const net = computeHouseNet(p, 'cash');
-    const mike = mikeSplitByPayment.get(p.id) || 0;
+    // BOR: house keeps the BOR Fee; Mike and Arty get nothing.
+    const mike = net.bor ? 0 : mikeSplitByPayment.get(p.id) || 0;
     const cashIn = net.houseNet + mike;
     const probability = Number(p.deal?.probability) || 0;
     const committed = probability >= CASH_CONFIG.COMMITTED_PROBABILITY_MIN;
@@ -480,13 +494,15 @@ export function buildCashEvents(
       continue;
     }
     if (p.payment_date_estimated > end) continue;
-    const arty = artySplitByPayment.get(p.id);
+    const arty = net.bor ? undefined : artySplitByPayment.get(p.id);
     const ev: CashEvent = {
       date: p.payment_date_estimated,
       kind: 'commission',
       label: dealLabel(p),
       amount: cashIn,
-      detail: `Payment ${fmt(net.paymentAmount)} − referral ${fmt(net.referralFee)} − other brokers ${fmt(net.agci - mike)}`,
+      detail: net.bor
+        ? `Broker of record: payment ${fmt(net.paymentAmount)} − outside broker ${fmt(net.referralFee)} = BOR Fee ${fmt(net.houseNet)}`
+        : `Payment ${fmt(net.paymentAmount)} − referral ${fmt(net.referralFee)} − other brokers ${fmt(net.agci - mike)}`,
       dealId: p.deal_id,
       probability,
       artySplit: arty && arty > 0 ? arty : undefined,

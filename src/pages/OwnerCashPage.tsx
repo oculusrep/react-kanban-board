@@ -95,7 +95,7 @@ const WATERFALL: { section: string; rows: Row[] }[] = [
       { label: '− AMEX LOC loan payment', get: (p) => p.locLoan },
       { label: '− Tax reserve', get: (p) => p.tax },
       { label: "− Arty's draws", get: (p) => p.artyDraws },
-      { label: '− Referral fees / broker splits owed out', get: (p) => p.owedOut, hideZero: true },
+      { label: '− Referral fees / BOR payouts / broker splits owed out', get: (p) => p.owedOut, hideZero: true },
       { label: 'Gap below cushion (before cover)', get: (p) => -p.need, kind: 'warn' },
       { label: '+ Held back from Mike', get: (p) => p.heldBack, kind: 'held' },
       { label: '+ LOC drawn', get: (p) => p.locDraw },
@@ -507,11 +507,20 @@ export default function OwnerCashPage() {
                     <td className="px-3 py-1">
                       {r.dealId ? <Link to={`/deal/${r.dealId}`} style={{ color: NAVY }} className="font-medium">{r.deal}</Link> : r.deal}
                       <span className="text-gray-500"> · {r.payment}</span>
+                      {r.bor && (
+                        <span
+                          className="ml-1.5 rounded px-1 text-[10px] font-semibold"
+                          style={{ border: `1px solid ${STEEL}`, color: STEEL }}
+                          title={`Broker of record: house keeps the BOR Fee; ${usd(r.borOutside)} goes to the outside broker once received.`}
+                        >
+                          BOR
+                        </span>
+                      )}
                     </td>
                     <td className="px-2 py-1 whitespace-nowrap">{r.stage}</td>
                     <td className="px-2 py-1 text-right">{usd(r.gross)}</td>
                     <td className="px-2 py-1 text-right" style={{ color: r.mike === null ? TERRA : STEEL }} title={r.mikeNote ?? undefined}>
-                      {r.mike === null ? 'missing' : r.mikeStatus === 'explicit_zero' ? '$0 (intended)' : usd(r.mike)}
+                      {r.mike === null ? 'missing' : r.bor ? '$0 (BOR)' : r.mikeStatus === 'explicit_zero' ? '$0 (intended)' : usd(r.mike)}
                     </td>
                     <td className="px-2 py-1 text-right" style={{ color: STEEL }}>{usd(r.house)}</td>
                     <td className="px-2 py-1 text-right">{r.probability}%</td>

@@ -52,9 +52,9 @@ import { projectionHorizonDays, scenarioEvents, monthLabel } from './projection.
  */
 export const MIKE_SPLIT_INTENTIONALLY_ZERO: Record<string, string> = {
   'd5f8c5c7-fb50-4a70-a2c9-796d7e35240f': 'LCF - The Peach - Buckhead: Mike takes no split (confirmed by Mike 2026-12-03).',
-  'bf0f0d52-c71f-4781-ba9e-752a00f92fd3': 'Benchmark - Douglasville (BOR): Mike takes no split (confirmed by Mike 2026-12-11).',
-  '401b4e04-bee5-4827-9620-0409ad482cc2': 'Foxtail Coffee - Acworth (BOR): Mike takes no split (confirmed by Mike 2026-12-11).',
 };
+
+const usd2 = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export type OwnerScenario = 'committed' | 'pipeline';
 export type Cadence = 'week' | 'month';
@@ -82,6 +82,10 @@ export interface PaymentLine {
   house: number;
   /** Arty's split inside otherBrokers (for advance recoup). */
   arty: number;
+  /** Broker of record deal: house = BOR Fee, outside broker = gross − BOR Fee, Mike and Arty $0. */
+  bor: boolean;
+  /** BOR deals: the outside broker's share (gross − BOR Fee); 0 otherwise. */
+  borOutside: number;
   committed: boolean;
   pastDue: boolean;
   daysPastDue: number;
@@ -267,7 +271,11 @@ function paymentLines(data: CashData, today: string): { lines: PaymentLine[]; no
     let m: number | null;
     let mikeStatus: MikeSplitStatus;
     let mikeNote: string | null = null;
-    if (mike.has(p.id) && mike.get(p.id) !== null) {
+    if (net.bor) {
+      m = 0;
+      mikeStatus = 'explicit_zero';
+      mikeNote = `Broker of record: house keeps the BOR Fee (${usd2(net.paymentAmount - net.borOutside)}); the outside broker gets gross − BOR Fee (${usd2(net.borOutside)}). Mike and Arty $0.`;
+    } else if (mike.has(p.id) && mike.get(p.id) !== null) {
       m = mike.get(p.id)!;
       mikeStatus = 'entered';
     } else if (mike.has(p.id)) {
@@ -309,7 +317,9 @@ function paymentLines(data: CashData, today: string): { lines: PaymentLine[]; no
       mikeStatus,
       mikeNote,
       house: net.houseNet,
-      arty: arty.get(p.id) || 0,
+      arty: net.bor ? 0 : arty.get(p.id) || 0,
+      bor: net.bor,
+      borOutside: net.borOutside,
       committed: probability >= CASH_CONFIG.COMMITTED_PROBABILITY_MIN,
       pastDue,
       daysPastDue: pastDue ? Math.round((Date.parse(today) - Date.parse(p.payment_date_estimated)) / 86_400_000) : 0,
@@ -816,6 +826,8 @@ function lineJson(l: PaymentLine) {
     past_due: l.pastDue,
     mike_split_status: l.mikeStatus,
     mike_split_note: l.mikeNote,
+    bor: l.bor,
+    ...(l.bor ? { outside_broker_share: r2(l.borOutside) } : {}),
   };
 }
 

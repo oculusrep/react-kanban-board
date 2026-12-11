@@ -98,6 +98,7 @@ export default function CashTab() {
   const hasBal = !!data.balancesFetchedAt;
   const cushion = data.cushion;
   const owedTotal = summary.owed.reduce((t, o) => t + o.amount, 0);
+  const borOwed = summary.owed.filter((o) => o.bor).reduce((t, o) => t + o.amount, 0);
   const owedRed = summary.owed.filter((o) => owedUrgency(o.daysHeld) === 'red').length;
   const locAvailable = data.credit.filter((c) => c.active).reduce((t, c) => t + (Number(c.available) || 0), 0);
   const low = calendar.lowest;
@@ -116,6 +117,12 @@ export default function CashTab() {
       label: 'Book balance',
       value: hasBal ? <Money v={summary.startBalance} /> : '—',
       sub: `After ${summary.futureTxns.length} entered future item${summary.futureTxns.length === 1 ? '' : 's'}`,
+    },
+    {
+      label: 'Available cash now',
+      value: hasBal ? <Money v={summary.startBalance - owedTotal} tone={summary.startBalance - owedTotal < 0 ? 'bad' : 'plain'} /> : '—',
+      sub: `Book balance − ${money(owedTotal)} owed out${borOwed > 0 ? ` (incl. ${money(borOwed)} BOR)` : ''}`,
+      tone: hasBal && summary.startBalance - owedTotal < 0 ? 'bad' : undefined,
     },
     {
       label: 'Owed out',

@@ -29,7 +29,7 @@ const TYPE_LABEL: Record<OwedItem['type'], string> = {
   split_bill: 'Open QBO Bill',
 };
 
-/** "Money owed out": referral fees + broker splits on payments already received. */
+/** "Money owed out": referral fees, BOR payouts and broker splits on payments already received. */
 export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpenDeal, onChanged }: Props) {
   const { updateReferralPaid, updatePaymentSplitPaid } = usePaymentDisbursement();
   const [busy, setBusy] = useState<string | null>(null);
@@ -52,7 +52,9 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
   };
 
   const markPaid = async (o: OwedItem) => {
-    const what = o.type === 'referral' ? `the ${fmt(o.amount)} referral fee to ${o.payee}` : `${o.payee}'s ${fmt(o.amount)} split`;
+    const what = o.bor
+      ? `the ${fmt(o.amount)} BOR payout to ${o.payee}`
+      : o.type === 'referral' ? `the ${fmt(o.amount)} referral fee to ${o.payee}` : `${o.payee}'s ${fmt(o.amount)} split`;
     if (!window.confirm(`Mark ${what} as paid today? This creates the QBO entry, same as the Payments tab.`)) return;
     setErr(null);
     setBusy(o.key);
@@ -101,7 +103,7 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
                 <tr key={o.key} className={busy === o.key ? 'dim' : ''}>
                   <td>
                     <div className="cf-strong">{o.payee}</div>
-                    <div className="cf-faint">{TYPE_LABEL[o.type]}{o.qbBillId ? ` ${o.qbBillId}` : ''}</div>
+                    <div className="cf-faint">{o.bor ? 'BOR payout' : TYPE_LABEL[o.type]}{o.qbBillId ? ` ${o.qbBillId}` : ''}</div>
                   </td>
                   <td>
                     {o.dealId ? <button onClick={() => onOpenDeal(o.dealId!)} className="cf-link">{o.deal}</button> : o.deal}

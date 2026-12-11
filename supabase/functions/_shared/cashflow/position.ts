@@ -77,6 +77,13 @@ export function getCashPosition(data: CashData, today: string) {
         .filter((b) => b.account_type === 'Credit Card' && Number(b.current_balance))
         .map((b) => ({ name: b.fully_qualified_name || b.name, owed: r2(Math.abs(Number(b.current_balance))) })),
     },
+    available_cash_now: {
+      note: 'QBO book balance − money owed out (referral fees, BOR payouts, broker splits, open split Bills). Same as the Cash tab tile.',
+      book_balance: r2(s.startBalance),
+      money_owed_out: r2(owedTotal),
+      of_which_bor_payouts: r2(s.owed.filter((o) => o.bor).reduce((t, o) => t + o.amount, 0)),
+      available: r2(s.startBalance - owedTotal),
+    },
     calendar_45_days: {
       low: cal.lowest ? { date: cal.lowest.date, balance: r2(cal.lowest.balance) } : null,
       below_cushion_from: firstBelow?.date ?? null,
@@ -128,7 +135,7 @@ export function getCashPosition(data: CashData, today: string) {
       total: r2(owedTotal),
       pct_of_operating_today: s.balanceToday > 0 ? Math.round((owedTotal / s.balanceToday) * 100) : null,
       items: s.owed.map((o) => ({
-        type: o.type,
+        type: o.bor ? 'bor_payout' : o.type,
         payee: o.payee,
         deal: o.deal,
         amount: r2(o.amount),
