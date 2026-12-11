@@ -224,9 +224,9 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   {
     key: 'can_use_new_deal_layout',
     label: 'New Deal Screen (preview)',
-    description: 'Show the consolidated deal screen (summary bar, one set of tabs, no right-hand slideout). Off = the current deal screen',
+    description: 'Use the new deal screen and pop-out deal windows. Off = the classic deal page. On for every role since 2026-12-11',
     category: 'deal_management',
-    defaultValue: false,
+    defaultValue: true,
   },
 
   // Property Management
