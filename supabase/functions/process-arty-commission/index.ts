@@ -271,6 +271,8 @@ serve(async (req) => {
         payment:payment_id (
           id,
           payment_name,
+          payment_received,
+          payment_received_date,
           deal:deal_id (
             id,
             deal_name
@@ -545,6 +547,10 @@ serve(async (req) => {
 
     if (request.action === 'apply_advance') {
       if (splitData.paid) throw new Error('This split is already marked paid.');
+      // The advance is offset against money actually in the bank: wait for the client payment.
+      if (!payment?.payment_received) {
+        throw new Error(`Waiting on client payment: ${dealName} — ${paymentName} is not marked received yet.`);
+      }
       if (advanceAppliedSoFar !== null) {
         throw new Error(`An advance of $${advanceAppliedSoFar.toFixed(2)} was already applied on ${splitData.arty_advance_applied_date}. Undo it in QBO first if it needs to change.`);
       }

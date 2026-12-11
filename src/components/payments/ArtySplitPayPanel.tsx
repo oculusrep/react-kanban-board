@@ -27,6 +27,8 @@ export interface SplitState {
   advanceApplied: number | null;
   advanceAppliedDate: string | null;
   receivedDate: string | null;
+  /** Client payment marked received — step 1 is blocked until it is. */
+  paymentReceived: boolean;
   netPayments: NetPaymentRow[];
 }
 
@@ -85,7 +87,7 @@ export function useArtySplitState(paymentSplitId: string | null) {
     const [{ data: s, error: e1 }, { data: rows, error: e2 }] = await Promise.all([
       supabase
         .from('payment_split')
-        .select('split_broker_total, paid, paid_date, arty_advance_applied_usd, arty_advance_applied_date, payment:payment_id (payment_received_date)')
+        .select('split_broker_total, paid, paid_date, arty_advance_applied_usd, arty_advance_applied_date, payment:payment_id (payment_received, payment_received_date)')
         .eq('id', paymentSplitId)
         .single(),
       supabase
@@ -105,6 +107,7 @@ export function useArtySplitState(paymentSplitId: string | null) {
       advanceApplied: s.arty_advance_applied_usd === null ? null : Number(s.arty_advance_applied_usd),
       advanceAppliedDate: s.arty_advance_applied_date,
       receivedDate: (s.payment as unknown as { payment_received_date: string | null } | null)?.payment_received_date ?? null,
+      paymentReceived: !!(s.payment as unknown as { payment_received: boolean | null } | null)?.payment_received,
       netPayments: (rows || []).map((r) => ({ ...r, amount: Number(r.amount) })) as NetPaymentRow[],
     });
   }, [paymentSplitId]);
@@ -250,11 +253,14 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
               </div>
               <button
                 onClick={() => setShowApplyModal(true)}
-                disabled={state.paid}
-                className="mt-1.5 px-3 py-1 text-xs font-medium rounded disabled:opacity-50"
-                style={{ backgroundColor: '#002147', color: '#FFFFFF' }}
+                disabled={state.paid || !state.paymentReceived}
+                title={state.paymentReceived ? undefined : 'The client payment on this split is not marked received yet'}
+                className="mt-1.5 px-3 py-1 text-xs font-medium rounded disabled:opacity-50 disabled:cursor-not-allowed"
+                style={state.paymentReceived
+                  ? { backgroundColor: '#002147', color: '#FFFFFF' }
+                  : { backgroundColor: '#FFFFFF', color: '#8FA9C8', border: '1px solid #8FA9C8' }}
               >
-                Apply advance…
+                {state.paymentReceived ? 'Apply advance…' : 'Waiting on client payment'}
               </button>
             </div>
           )}

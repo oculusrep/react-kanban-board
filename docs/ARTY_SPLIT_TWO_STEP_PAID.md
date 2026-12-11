@@ -33,6 +33,10 @@ If the advance had been ≥ $10,000, step 1 applies $10,000, nothing is left, an
 - Schema: `supabase/migrations/20261211131422_arty_split_two_step_paid.sql`.
 - Tests: `node scripts/run-node-tests.mjs cash` (`tests/cash/artySplitTwoStep.test.ts`).
 
+## Step 1 waits for the client payment
+
+"Apply advance" is disabled, reading **Waiting on client payment**, until the split's client payment is marked received (`payment.payment_received`). `process-arty-commission` refuses `apply_advance` on the same condition, so the API can't bypass it.
+
 ## Undo last step (admin)
 
 "Undo last step" on the panel (admin only, with a confirm) reverses the most recent step:
@@ -49,6 +53,8 @@ Each QBO entity is marked `voided` in `qb_commission_entry` as it is deleted, so
 - 2026-12-11 later: frontend shipped (`main` = `3906a5b`, Vercel success) and `quickbooks-cash-refresh` deployed (payroll auto-settle live).
 - Post-deploy check: Available Cash Now $3,683.76 before and after (book $8,696.43 − $5,012.67 owed out); no split has an advance applied yet, so the new cash paths are not exercised.
 - Arty's QBO advance balance was **$0.00** at deploy (snapshot 2026-12-11 18:42 UTC). Step 1's default is `min(split, live advance balance)`, so it shows $0.00 until his December draws post in QBO.
+
+- 2026-12-11 evening: `ovis-mcp` and `cash-reports` redeployed from `main` so the connector and reports use the same two-step cash code as the Cash tab; `process-arty-commission` redeployed with the client-payment guard.
 
 ## Open items / caveats
 
