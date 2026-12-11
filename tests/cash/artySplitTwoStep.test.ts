@@ -89,3 +89,25 @@ test('before the advance is applied: projected recoup, same $5,833.34', () => {
   assert.equal(o?.amount, 5833.34);
   assert.equal(o?.recouped, 4166.66);
 });
+
+// Monday cash check / get_weekly_cash_check: "Owed to Arty: $X on [deal], held N days".
+import { artyRemainders } from '../../supabase/functions/_shared/cashflow/outlook.ts';
+import { remainderSubject } from '../../supabase/functions/_shared/arty-remainder-task.ts';
+
+test('weekly check lists the Arty remainder once the advance is applied', () => {
+  const r = artyRemainders(fixture({ applied: 4166.66, withBill: true }), TODAY);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].amount, 5833.34);
+  assert.equal(r[0].daysHeld, 10);
+  assert.equal(r[0].line, 'Owed to Arty: $5,833.34 on Test Deal — Payment 1, held 10 days');
+});
+
+test('weekly check: partial net payment shows what is left; unapplied and fully paid splits are left out', () => {
+  assert.equal(artyRemainders(fixture({ applied: 4166.66, netPaid: 3000 }), TODAY)[0].line, 'Owed to Arty: $2,833.34 on Test Deal — Payment 1, held 10 days');
+  assert.equal(artyRemainders(fixture({ applied: null }), TODAY).length, 0);
+  assert.equal(artyRemainders(fixture({ applied: 4166.66, netPaid: 5833.34 }), TODAY).length, 0);
+});
+
+test('remainder task subject', () => {
+  assert.equal(remainderSubject('Test Deal', 5833.34), 'Pay Arty remainder – Test Deal $5,833.34');
+});

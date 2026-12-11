@@ -397,6 +397,8 @@ export interface WeeklyCashCheck {
   thisWeek: { from: string; to: string; payments: WeeklyPayment[]; inTotal: number };
   nextWeek: { from: string; to: string; payments: WeeklyPayment[]; inTotal: number };
   pastDue: ReturnType<typeof pastDuePayments>;
+  /** Arty split remainders: advance applied (step 1), net not yet paid in full. */
+  artyOwed: ArtyOwed[];
   /** Extra owner pay (before payroll tax) that keeps cash ≥ cushion for the next 90 days. */
   safeExtraPay: number;
   ownerPayMonthly: number;
@@ -414,6 +416,30 @@ export interface WeeklyPayment {
   amount: number;
   status: 'in' | 'not_sure';
 }
+
+export interface ArtyOwed {
+  splitId: string;
+  deal: string;
+  amount: number;
+  daysHeld: number | null;
+  /** "Owed to Arty: $X on [deal], held N days" */
+  line: string;
+}
+
+/** Open Arty split remainders (advance applied, net not yet paid), longest held first. */
+export function artyRemainders(data: CashData, today: string): ArtyOwed[] {
+  return buildCashEvents(data, today, 1).owed
+    .filter((x) => x.type === 'arty_split' && x.arty?.advanceApplied != null && x.amount > 0.005 && x.splitId)
+    .map((x) => ({
+      splitId: x.splitId!,
+      deal: x.deal,
+      amount: r2(x.amount),
+      daysHeld: x.daysHeld,
+      line: `Owed to Arty: ${usdCents(x.amount)} on ${x.deal}, ${x.daysHeld === null ? 'days held unknown' : `held ${x.daysHeld} day${x.daysHeld === 1 ? '' : 's'}`}`,
+    }));
+}
+
+const usdCents = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function weeklyCashCheck(data: CashData, o: CashOutlook): WeeklyCashCheck {
   const today = o.today;
@@ -437,6 +463,7 @@ export function weeklyCashCheck(data: CashData, o: CashOutlook): WeeklyCashCheck
     thisWeek: week(ws),
     nextWeek: week(addDays(ws, 7)),
     pastDue: pastDuePayments(data, today),
+    artyOwed: artyRemainders(data, today),
     safeExtraPay: room > 0 ? Math.floor(room / (1 + o.inputs.payrollTaxPct) / 100) * 100 : 0,
     ownerPayMonthly: o.inputs.ownerPayMonthly,
     line: o.line,
@@ -495,6 +522,7 @@ ${row([`Safe extra pay this week <span style="font-weight:400;color:#4A6B94">(ke
 ${h2(`Expected this week (${dateLabel(w.thisWeek.from)} – ${dateLabel(w.thisWeek.to)})`)}${payTable(w.thisWeek.payments)}
 ${h2(`Expected next week (${dateLabel(w.nextWeek.from)} – ${dateLabel(w.nextWeek.to)})`)}${payTable(w.nextWeek.payments)}
 ${h2('Past due')}${pastDue}
+${w.artyOwed.length ? `${h2('Owed to Arty')}<ul style="margin:4px 0;padding-left:18px">${w.artyOwed.map((a) => `<li style="margin:3px 0">${esc(a.line)}</li>`).join('')}</ul>` : ''}
 ${h2('Line and loans')}${line}${loan}
 ${warnings}
 ${h2('Months ahead')}<p style="margin:2px 0 6px">${esc(w.months)}</p>${strip}

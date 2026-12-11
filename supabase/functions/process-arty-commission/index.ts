@@ -11,6 +11,7 @@
  */
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
+import { syncArtyRemainderTask } from '../_shared/arty-remainder-task.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 import {
   getQBConnection,
@@ -545,6 +546,19 @@ serve(async (req) => {
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
+    // Mike's "Pay Arty remainder – [deal] $X" task follows the split's remaining balance.
+    const remainderTask = (remaining: number, extra: { mode?: 'sync' | 'cancel'; completionNote?: string } = {}) =>
+      syncArtyRemainderTask(supabase, {
+        splitId: request.payment_split_id,
+        dealId: deal?.id ?? null,
+        dealName: `${dealName} — ${paymentName}`, // same label as the cash check: "Deal — Payment 1 of 2"
+        paymentName,
+        remaining,
+        actorUserId: internalUserId,
+        today: todayEastern(),
+        ...extra,
+      });
+
     if (request.action === 'apply_advance') {
       if (splitData.paid) throw new Error('This split is already marked paid.');
       // The advance is offset against money actually in the bank: wait for the client payment.
@@ -627,6 +641,7 @@ serve(async (req) => {
       if (autoPaid) await markSplitPaid(txnDate);
 
       const emailSent = request.skip_email ? false : await sendArtyEmail({ creditApplied: amount, drawAfter: round2(drawBalance - amount), netPayment: Math.max(0, remaining) });
+      const task = await remainderTask(Math.max(0, remaining));
 
       return json({
         success: true,
@@ -640,6 +655,7 @@ serve(async (req) => {
         vendor_credit: vendorCredit ? { id: vendorCredit.Id, doc_number: vendorCredit.DocNumber } : undefined,
         credit_bill_payment: creditPayment ? { id: creditPayment.Id } : undefined,
         email_sent: emailSent,
+        remainder_task: task,
       });
     }
 
@@ -693,6 +709,11 @@ serve(async (req) => {
       const anyPayroll = method === 'payroll' || (netRows || []).some((r: any) => r.method === 'payroll');
       const fullyPaid = covered && !anyPayroll;
       if (fullyPaid) await markSplitPaid(paidDate);
+      // The task closes once the net is recorded, payroll included: matching the payroll run to the
+      // Bill in QBO is bookkeeping, shown separately as "Paid via payroll – match in QBO".
+      const task = await remainderTask(Math.max(0, remaining), {
+        completionNote: `Net payment recorded in OVIS (${method}, ${paidDate}).${anyPayroll ? ' Payroll: match the payroll run to the Bill in QBO.' : ''}`,
+      });
 
       return json({
         success: true,
@@ -703,6 +724,7 @@ serve(async (req) => {
         marked_paid: fullyPaid,
         pending_payroll_match: covered && anyPayroll,
         bill_payment: payment ? { id: payment.Id } : undefined,
+        remainder_task: task,
       });
     }
 
@@ -728,7 +750,8 @@ serve(async (req) => {
           const { error } = await supabase.from('payment_split').update({ paid: false, paid_date: null }).eq('id', request.payment_split_id);
           if (error) throw new Error(`Payment removed, but the split could not be set back to unpaid: ${error.message}`);
         }
-        return json({ success: true, action: 'undo_last_step', undone: 'net_payment', amount: Number(last.amount), method: last.method, qbo_deleted: deleted });
+        const task = await remainderTask(round2(remainingNow + Number(last.amount)));
+        return json({ success: true, action: 'undo_last_step', undone: 'net_payment', amount: Number(last.amount), method: last.method, qbo_deleted: deleted, remainder_task: task });
       }
 
       if (advanceAppliedSoFar === null) throw new Error('Nothing to undo on this split.');
@@ -753,7 +776,8 @@ serve(async (req) => {
         .update({ arty_advance_applied_usd: null, arty_advance_applied_date: null, paid: false, paid_date: null })
         .eq('id', request.payment_split_id);
       if (upErr) throw new Error(`QBO entries deleted, but the split could not be reverted: ${upErr.message}`);
-      return json({ success: true, action: 'undo_last_step', undone: 'advance', amount: advanceAppliedSoFar, qbo_deleted: deleted });
+      const task = await remainderTask(0, { mode: 'cancel' });
+      return json({ success: true, action: 'undo_last_step', undone: 'advance', amount: advanceAppliedSoFar, qbo_deleted: deleted, remainder_task: task });
     }
 
     if (request.preview_only) {

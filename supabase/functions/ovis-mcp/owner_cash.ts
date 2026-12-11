@@ -27,7 +27,7 @@ export const OWNER_CASH_TOOLS = [
   {
     name: 'get_weekly_cash_check',
     description:
-      "Read-only, owner-only: the Monday cash check — same data as the Monday email. BASE cash plan only (\"In\" deals at 100% on their dates, the real budget, owner pay, AMEX LOC schedule, AMEX card paydown, any loan; no probability weighting). Returns: cash today and the lowest point in the next 90 days (date + amount); payments expected this week and next (deal, amount, In / Not sure — Not sure ones are not counted); open payments now past due; safe_extra_pay — extra owner pay (before payroll tax) Mike can take this week while cash stays at or above the $20K cushion for 90 days (0 if none); the AMEX line (drawn, available, next payment, payoff) and any family/bank loan; cash-rule warnings (borrowing: a loan or line draw must name the In payment that repays it within 90 days; pay: extra draws that take cash below the cushion); and the red/yellow months ahead in one line, with each month's color and sentence. Set refresh=true to pull fresh QuickBooks balances first (a few seconds); otherwise it uses the last saved balance (balances_as_of / stale say how old).",
+      "Read-only, owner-only: the Monday cash check — same data as the Monday email. BASE cash plan only (\"In\" deals at 100% on their dates, the real budget, owner pay, AMEX LOC schedule, AMEX card paydown, any loan; no probability weighting). Returns: cash today and the lowest point in the next 90 days (date + amount); payments expected this week and next (deal, amount, In / Not sure — Not sure ones are not counted); open payments now past due; owed_to_arty — Arty split remainders with the advance applied but the net not yet paid, each as \"Owed to Arty: $X on [deal], held N days\" (days since the client payment was received); safe_extra_pay — extra owner pay (before payroll tax) Mike can take this week while cash stays at or above the $20K cushion for 90 days (0 if none); the AMEX line (drawn, available, next payment, payoff) and any family/bank loan; cash-rule warnings (borrowing: a loan or line draw must name the In payment that repays it within 90 days; pay: extra draws that take cash below the cushion); and the red/yellow months ahead in one line, with each month's color and sentence. Set refresh=true to pull fresh QuickBooks balances first (a few seconds); otherwise it uses the last saved balance (balances_as_of / stale say how old).",
     inputSchema: {
       type: 'object',
       properties: { refresh: { type: 'boolean', default: false, description: 'Refresh QuickBooks balances first.' } },
@@ -85,6 +85,7 @@ export async function toolGetWeeklyCashCheck(
     this_week: w.thisWeek,
     next_week: w.nextWeek,
     past_due: w.pastDue,
+    owed_to_arty: w.artyOwed.map((a) => ({ line: a.line, deal: a.deal, amount: a.amount, days_held: a.daysHeld, split_id: a.splitId })),
     safe_extra_pay_this_week: w.safeExtraPay,
     safe_extra_pay_basis: 'One-off extra owner pay before payroll tax, taken now, that keeps every day of the next 90 at or above the cushion.',
     regular_owner_pay_monthly: w.ownerPayMonthly,

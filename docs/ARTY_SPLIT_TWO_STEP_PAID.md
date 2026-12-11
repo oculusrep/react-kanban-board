@@ -46,6 +46,34 @@ If the advance had been ≥ $10,000, step 1 applies $10,000, nothing is left, an
 
 Each QBO entity is marked `voided` in `qb_commission_entry` as it is deleted, so a retry after a partial failure continues where it stopped. An entity already gone from QBO counts as deleted. Undo is exempt from the Deal Docs gate.
 
+## Monday cash check and the remainder task
+
+**Monday cash check** (email from `cash-reports`, and `get_weekly_cash_check` in the OVIS connector) lists every
+open remainder — advance applied, net not yet paid in full — under "Owed to Arty", one line each:
+
+> Owed to Arty: $5,833.34 on LCF - The Peach - Buckhead — Payment 1 of 2, held 10 days
+
+Days held are counted from the client payment's received date, the same as Owed out on the Cash tab. The
+connector returns them as `owed_to_arty` (line, deal, amount, days_held, split_id). Source:
+`artyRemainders()` in `supabase/functions/_shared/cashflow/outlook.ts`, built from the same owed items as the
+Cash tab, so the two cannot disagree. Unapplied splits are not listed here (they are still in Owed out).
+
+**Task for Mike: "Pay Arty remainder – [deal — payment] $X"** (`supabase/functions/_shared/arty-remainder-task.ts`,
+called by `process-arty-commission`):
+
+| Event | Task |
+|---|---|
+| Step 1 leaves more than $0 | Created for Mike (category *other*, linked to the deal, due on Arty's next payroll date) |
+| Step 1 leaves $0 | No task |
+| Partial net payment | Subject updated to the new amount |
+| Net payment brings it to $0 (any method) | Completed, note says the method and date. **Payroll included:** the cash is paid; matching the payroll run to the Bill in QBO is shown separately as "Paid via payroll – match in QBO" |
+| Undo of a net payment | Amount restored; reopened if it had been completed |
+| Undo of step 1 | Open task cancelled |
+
+The task is tied to its split by a line `Arty split: <payment_split id>` in its description — no schema change.
+A failure to write the task never blocks or rolls back the payment; the API response carries `remainder_task`
+with the result (`created`, `updated`, `completed`, `reopened`, `cancelled`, `none_open`, or `task not updated: …`).
+
 ## Applied / deployed (2026-12-11)
 
 - Migration `20261211131422_arty_split_two_step_paid` applied and recorded in `schema_migrations`. Applied through the Supabase Management API as one transaction, because `psql` couldn't reach the database from the build session. It also widens `qb_commission_entry.qb_entity_type` to `VendorCredit` and `BillPayment`; the first version of the code would have failed to record those rows.
