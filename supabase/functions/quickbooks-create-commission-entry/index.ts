@@ -12,6 +12,8 @@ import {
   QBJournalEntry,
   QBJournalEntryLine
 } from '../_shared/quickbooks.ts'
+import { resolveArtyVendor } from '../_shared/arty-vendor.ts'
+const ARTY_BROKER_ID = '1d049634-32fe-4834-8ca1-33f1cff0055a'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -222,6 +224,12 @@ serve(async (req) => {
       // Ensure vendor exists in QBO
       let vendorId = mapping.qb_vendor_id
       let vendorName = mapping.qb_vendor_name
+      // Arty: vendor by Id from app_settings.qbo_arty_vendor, verified in QBO (never matched by name).
+      if (broker.id === ARTY_BROKER_ID) {
+        const v = await resolveArtyVendor(supabaseClient, connection)
+        vendorId = v.Id
+        vendorName = v.DisplayName
+      }
 
       if (!vendorId) {
         // Try to find or create the vendor
@@ -282,6 +290,12 @@ serve(async (req) => {
       // Get vendor ID for entity reference on journal entry lines
       let vendorId = mapping.qb_vendor_id
       let vendorName = mapping.qb_vendor_name
+      // Arty: vendor by Id from app_settings.qbo_arty_vendor, verified in QBO (never matched by name).
+      if (broker.id === ARTY_BROKER_ID) {
+        const v = await resolveArtyVendor(supabaseClient, connection)
+        vendorId = v.Id
+        vendorName = v.DisplayName
+      }
 
       if (!vendorId && vendorName) {
         // Try to find or create the vendor

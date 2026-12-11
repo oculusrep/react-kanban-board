@@ -74,6 +74,30 @@ The task is tied to its split by a line `Arty split: <payment_split id>` in its 
 A failure to write the task never blocks or rolls back the payment; the API response carries `remainder_task`
 with the result (`created`, `updated`, `completed`, `reopened`, `cancelled`, `none_open`, or `task not updated: …`).
 
+## QBO vendor (by Id, never by name)
+
+Every Bill, VendorCredit, BillPayment and JE entity line OVIS writes for Arty uses the vendor Id in
+`app_settings` key **`qbo_arty_vendor`** = `{"id": "380", "name": "Santos Real Estate Partners LLC"}`
+(`supabase/functions/_shared/arty-vendor.ts`). At use time the vendor is read from QBO by that Id and must be active
+and named exactly **Santos Real Estate Partners LLC**; otherwise the call stops before any QBO entry is written.
+Used by `process-arty-commission` (two-step and the legacy one-shot Net Pay) and by
+`quickbooks-create-commission-entry` for Arty's split.
+
+Id 380 came from Arty's `qb_commission_mapping` row (qb_vendor_name "Santos Real Estate Partners LLC"). Before
+2026-12-11 the code found the vendor by DisplayName `'Santos Real Estate Partners LLC'` (exact match).
+
+**Dry run of step 1:** admin "Dry run" link under step 1 on the split panel, or
+`{"action":"apply_advance","dry_run":true}` to the function. Returns the vendor Id/name, the Bill / VendorCredit /
+BillPayment it would create, and anything blocking it (e.g. "Waiting on client payment"). Writes nothing.
+
+Vendor audit, 2026-12-11 (from OVIS's QBO sync, `qb_expense`): all 82 synced Santos transactions (78 Bills,
+4 Purchases, 2024-02-15 → 2026-12-11) are under "Santos Real Estate Partners LLC"; no other Santos vendor name
+appears. OVIS has never created a VendorCredit or BillPayment for Arty (none in `qb_commission_entry`).
+
+Flag: Bills 8759 (JBR - Crabapple Kroger P1, 2026-11-10, $494.38) and 8853 (Jetset - Exchange Gwinnett P2,
+2026-12-11, $189.14, open) carry OVIS's legacy "Net commission payment - …" description but have no
+`qb_commission_entry` row (nor a draw JE row), so OVIS's cash model doesn't see 8853 as an open split Bill.
+
 ## Applied / deployed (2026-12-11)
 
 - Migration `20261211131422_arty_split_two_step_paid` applied and recorded in `schema_migrations`. Applied through the Supabase Management API as one transaction, because `psql` couldn't reach the database from the build session. It also widens `qb_commission_entry.qb_entity_type` to `VendorCredit` and `BillPayment`; the first version of the code would have failed to record those rows.

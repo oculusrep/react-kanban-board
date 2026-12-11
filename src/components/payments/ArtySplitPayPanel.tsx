@@ -128,6 +128,27 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
   const [err, setErr] = useState<string | null>(null);
   const [gateBlocked, setGateBlocked] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
+  const [dryRun, setDryRun] = useState<string | null>(null);
+
+  // Dry run of step 1: which QBO vendor (by Id) and entries it would use. Writes nothing.
+  const checkStep1 = async () => {
+    setDryRun('Checking QuickBooks…');
+    try {
+      const { data, error } = await supabase.functions.invoke('process-arty-commission', {
+        body: { payment_split_id: paymentSplitId, action: 'apply_advance', dry_run: true },
+      });
+      if (error || !data?.success) throw new Error(data?.error || error?.message || 'Dry run failed');
+      const bits = [
+        `QBO vendor: ${data.vendor.name} (Id ${data.vendor.id})`,
+        data.would_create?.bill?.reuse_existing ? `uses Bill ${data.would_create.bill.reuse_existing}` : `new Bill ${money(data.would_create?.bill?.amount ?? 0)}`,
+        `advance ${money(data.default_advance ?? 0)}, remaining ${money(data.remaining_after ?? 0)}`,
+        ...(data.blocked_by ?? []),
+      ];
+      setDryRun(`Dry run (nothing posted): ${bits.join(' · ')}`);
+    } catch (e) {
+      setDryRun(`Dry run failed: ${(e as Error).message}`);
+    }
+  };
 
   const { state, loadError, reload: load } = useArtySplitState(paymentSplitId);
   useEffect(() => {
@@ -262,6 +283,12 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
               >
                 {state.paymentReceived ? 'Apply advance…' : 'Waiting on client payment'}
               </button>
+              {userRole === 'admin' && (
+                <button onClick={checkStep1} className="ml-2 mt-1.5 text-xs underline" style={{ color: '#4A6B94' }}>
+                  Dry run
+                </button>
+              )}
+              {dryRun && <div className="mt-1 text-xs" style={{ color: dryRun.startsWith('Dry run failed') ? '#A27B5C' : '#4A6B94' }}>{dryRun}</div>}
             </div>
           )}
         </div>

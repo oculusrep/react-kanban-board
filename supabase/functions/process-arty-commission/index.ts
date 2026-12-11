@@ -12,6 +12,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { syncArtyRemainderTask } from '../_shared/arty-remainder-task.ts';
+import { resolveArtyVendor } from '../_shared/arty-vendor.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 import {
   getQBConnection,
@@ -19,7 +20,6 @@ import {
   qbApiRequest,
   createJournalEntry,
   createBill,
-  findOrCreateVendor,
   createVendorCredit,
   createBillPayment,
   deleteQboEntity,
@@ -51,6 +51,8 @@ interface ProcessCommissionRequest {
   payment_split_id: string;
   skip_email?: boolean;
   preview_only?: boolean;  // If true, just return the breakdown without creating anything
+  /** apply_advance only: resolve everything (vendor by Id, Bill, amounts) and return the plan; writes nothing. */
+  dry_run?: boolean;
   // Deal Docs pay gate (docs/DEAL_DOCS_AUDIT.md): an admin's logged override reason when the deal isn't GREEN.
   deal_docs_override_reason?: string;
   /** Two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md). Omitted = legacy one-shot Net Pay. */
@@ -319,7 +321,7 @@ serve(async (req) => {
       : 'deal documents have not been audited yet (run a Deal Docs scan)';
     if (gateErr) console.warn('[ProcessArtyCommission] deal_docs_pay_gate unavailable — gate not deployed:', gateErr.message);
     const overrideReason = (request.deal_docs_override_reason ?? '').trim();
-    if (!request.preview_only && request.action !== 'undo_last_step' && !docsGreen && overrideReason.length < 3) {
+    if (!request.preview_only && !request.dry_run && request.action !== 'undo_last_step' && !docsGreen && overrideReason.length < 3) {
       return new Response(
         JSON.stringify({ success: false, error: `DEAL_DOCS_GATE: ${dealName} — ${docsReason}`, deal_docs_gate: { allowed: false, status: gate?.status ?? null, summary: docsReason } }),
         { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -354,6 +356,13 @@ serve(async (req) => {
     console.log(`[ProcessArtyCommission] Step 3 SUCCESS: QBO connected, refreshing token...`);
     connection = await refreshTokenIfNeeded(supabase, connection);
     console.log(`[ProcessArtyCommission] Step 3 SUCCESS: Token refreshed`);
+
+    // Arty's QBO vendor by Id from app_settings (never by name); verified in QBO before any write.
+    let vendorCache: { Id: string; DisplayName: string } | null = null;
+    const artyVendor = async () => {
+      if (!vendorCache) vendorCache = await resolveArtyVendor(supabase, connection!);
+      return vendorCache;
+    };
 
     // Get current balance directly from QBO account
     console.log(`[ProcessArtyCommission] Step 4: Fetching QBO account ${mapping.qb_credit_account_id}...`);
@@ -559,6 +568,34 @@ serve(async (req) => {
         ...extra,
       });
 
+    if (request.action === 'apply_advance' && request.dry_run) {
+      // Dry run of step 1: everything step 1 would use, nothing written to QBO or OVIS.
+      const vendor = await artyVendor();
+      const expense = await findCommissionsPaidOutAccount(connection);
+      const existingBill = await findSplitBill();
+      const amount = round2(request.amount ?? defaultAdvance);
+      const blocked_by: string[] = [];
+      if (splitData.paid) blocked_by.push('Split is already marked paid.');
+      if (!payment?.payment_received) blocked_by.push(`Waiting on client payment: ${dealName} — ${paymentName} is not marked received yet.`);
+      if (advanceAppliedSoFar !== null) blocked_by.push(`Advance already applied ($${advanceAppliedSoFar.toFixed(2)}).`);
+      return json({
+        success: true,
+        dry_run: true,
+        action: 'apply_advance',
+        deal_name: dealName,
+        payment_name: paymentName,
+        vendor: { id: vendor.Id, name: vendor.DisplayName },
+        would_create: {
+          bill: existingBill ? { reuse_existing: existingBill.qb_entity_id } : { vendor_id: vendor.Id, amount: grossCommission, expense_account: expense },
+          vendor_credit: amount > 0 ? { vendor_id: vendor.Id, amount, account: { id: mapping.qb_credit_account_id, name: mapping.qb_credit_account_name } } : null,
+          bill_payment: amount > 0 ? { vendor_id: vendor.Id, total: 0, links: ['Bill', 'VendorCredit'] } : null,
+        },
+        ...twoStepState,
+        remaining_after: round2(Math.max(0, grossCommission - amount - netPaidSoFar)),
+        blocked_by,
+      });
+    }
+
     if (request.action === 'apply_advance') {
       if (splitData.paid) throw new Error('This split is already marked paid.');
       // The advance is offset against money actually in the bank: wait for the client payment.
@@ -574,7 +611,7 @@ serve(async (req) => {
         throw new Error(`Advance applied must be between $0.00 and $${maxAdvance.toFixed(2)} (min of split $${grossCommission.toFixed(2)} and advance balance $${drawBalance.toFixed(2)}).`);
       }
       const txnDate = request.date || todayEastern();
-      const vendor = await findOrCreateVendor(connection, 'Santos Real Estate Partners LLC');
+      const vendor = await artyVendor();
       const expense = await findCommissionsPaidOutAccount(connection);
 
       // Bill for the FULL split — the advance is applied to it as a credit, the net stays open.
@@ -676,7 +713,7 @@ serve(async (req) => {
       // OVIS records the payment only; no BillPayment, the Bill stays open until that match.
       let payment: { Id: string } | null = null;
       if (method !== 'payroll') {
-        const vendor = await findOrCreateVendor(connection, 'Santos Real Estate Partners LLC');
+        const vendor = await artyVendor();
         payment = await createBillPayment(connection, {
           VendorRef: { value: vendor.Id, name: vendor.DisplayName },
           PayType: 'Check',
@@ -839,6 +876,9 @@ serve(async (req) => {
     }
 
     // ========================================================================
+    // Verify Arty's QBO vendor (by Id) before writing anything, so a bad vendor never leaves a lone JE.
+    if (netPayment > 0) await artyVendor();
+
     // STEP 3: Look up "Commissions Paid Out: Santos Real Estate Partners LLC" account
     // This account is used for BOTH the JE debit and the Bill
     // ========================================================================
@@ -913,7 +953,7 @@ serve(async (req) => {
 
     if (netPayment > 0) {
       // Find or create Santos Real Estate Partners vendor
-      const vendor = await findOrCreateVendor(connection, 'Santos Real Estate Partners LLC');
+      const vendor = await artyVendor();
 
       // Bill posts to "Commissions Paid Out: Santos Real Estate Partners LLC" expense account
       console.log(`[ProcessArtyCommission] Creating bill charged to: ${commissionsPaidOutAccountName} (${commissionsPaidOutAccountId})`);
