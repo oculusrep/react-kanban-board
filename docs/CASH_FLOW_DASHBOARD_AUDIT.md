@@ -914,5 +914,5 @@ Benchmark Payment 1, gross $1,166.67, BOR Fee $291.66 → house $291.66, outside
   covers them.
 - **Available cash now** (new Cash tab tile, and `get_cash_position.available_cash_now`) = QBO book
   balance − money owed out (referral fees, BOR payouts, broker splits, open split Bills).
-- **Data to check:** Foxtail Coffee - Acworth (BOR) has a BOR Fee of $0, so the model gives the
-  house nothing and the outside broker the full $15,120 per payment until a fee is entered.
+- **Foxtail Coffee - Acworth (BOR)** has a BOR Fee of $0: correct, Oculus takes no fee on it
+  (Mike, 2026-12-11). The house gets nothing and the outside broker the full $15,120 per payment.
