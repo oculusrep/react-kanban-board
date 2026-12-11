@@ -98,6 +98,32 @@ Flag: Bills 8759 (JBR - Crabapple Kroger P1, 2026-11-10, $494.38) and 8853 (Jets
 2026-12-11, $189.14, open) carry OVIS's legacy "Net commission payment - …" description but have no
 `qb_commission_entry` row (nor a draw JE row), so OVIS's cash model doesn't see 8853 as an open split Bill.
 
+## Unlinked Arty Bills (safety net)
+
+Every cash refresh (Cash tab "Refresh now", the Monday check, `get_weekly_cash_check refresh=true`) also pulls
+**every open QBO Bill to Arty's vendor Id** (`app_settings.qbo_arty_vendor`, never by name) into
+`app_settings.qbo_arty_open_bills` (`refreshArtyOpenBills` in `_shared/cash-refresh.ts`). The cash model drops the ones
+an OVIS split is linked to (`qb_commission_entry` Bill row, not voided) and counts the rest in Owed out, and therefore
+in Available Cash Now, as **"Arty Bill (not linked)"**: held since the Bill date, payout on Arty's next payroll date.
+They also appear in the Monday check / `owed_to_arty` (with `qb_bill_id`). Future-dated Bills are left to the
+calendar's scheduled items. Pay them in QBO, or link them to their split (a `qb_commission_entry` Bill row), and
+they drop off at the next refresh.
+
+## Orphan Bills fixed 2026-12-11
+
+The old Net Pay flow created two Bills without their `qb_commission_entry` rows:
+
+| Bill | Split | QBO | Fix |
+|---|---|---|---|
+| 8759, $494.38, 2026-11-10 | JBR - Crabapple Kroger — Payment 1 of 2 | Paid (balance $0 in OVIS's QBO sync, paid 2026-11-10) | Linked (`qb_commission_entry` Bill row, open balance 0). Split stays paid. |
+| 8853, $189.14, 2026-12-11 | Jetset - Exchange Gwinnett — Payment 2 of 2 | Open $189.14 | Linked; split set to two-step "advance applied $4,166.66 (2026-12-11), net owed $189.14", unpaid; "Pay Arty remainder" task created for Mike (due 2026-12-15). |
+
+The $4,166.66 is what the old flow offset by journal entry: min(split $4,355.80, draw balance) = split − net Bill
+= $4,355.80 − $189.14. That JE's QBO Id is not known to OVIS (QBO was unreachable from the session that did this) and
+is not recorded. Because the advance on such a split is a JE, not a VendorCredit, **Undo last step refuses step 1 on
+it** (undo would delete the Bill but leave the JE); undo it in QBO. Recording the net works as normal: check/ACH pays
+Bill 8853 from Operating; payroll waits for the QBO match.
+
 ## Applied / deployed (2026-12-11)
 
 - Migration `20261211131422_arty_split_two_step_paid` applied and recorded in `schema_migrations`. Applied through the Supabase Management API as one transaction, because `psql` couldn't reach the database from the build session. It also widens `qb_commission_entry.qb_entity_type` to `VendorCredit` and `BillPayment`; the first version of the code would have failed to record those rows.
