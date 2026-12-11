@@ -140,6 +140,18 @@ export interface SplitBillRow {
   exclude_reason: string | null;
 }
 
+/** Open QBO Bill to Arty's vendor (by Id) that no OVIS split is linked to — app_settings.qbo_arty_open_bills. */
+export interface ArtyOpenBill {
+  id: string;
+  doc_number: string | null;
+  txn_date: string | null;
+  due_date: string | null;
+  amount: number;
+  balance: number;
+  memo: string | null;
+  account: string | null;
+}
+
 export interface CreditFacility {
   id: string;
   name: string;
@@ -178,6 +190,10 @@ export interface CashData extends BudgetData {
   taxReservePct: number | null;
   /** broker_id → QBO draw/advance account id (journal_entry commission mappings). */
   advanceAccounts: Map<string, string>;
+  /** Safety net: open QBO Bills to Arty's vendor Id not linked to any OVIS split (counted as "Arty Bill (not linked)"). */
+  artyUnlinkedBills: ArtyOpenBill[];
+  /** When that QBO snapshot was taken (null = never). */
+  artyOpenBillsCheckedAt: string | null;
 }
 
 const PAGE = 1000;
@@ -406,7 +422,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       .from("credit_facility")
       .select("id, name, qb_account_id, credit_limit, available, apr, active, notes, updated_at")
       .order("name"),
-    supabase.from("app_settings").select("key, value").in("key", ["cash_cushion_usd", "tax_reserve_pct"]),
+    supabase.from("app_settings").select("key, value").in("key", ["cash_cushion_usd", "tax_reserve_pct", "qbo_arty_open_bills"]),
     supabase
       .from("qb_commission_mapping")
       .select("broker_id, qb_credit_account_id")
@@ -430,6 +446,24 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       .map((m): [string, string] => [m.broker_id, m.qb_credit_account_id!]),
   );
 
+  // Arty safety net: open Bills to his vendor Id (snapshot from the cash refresh) minus any Bill an OVIS split
+  // is linked to through qb_commission_entry (any status but voided).
+  const artySnap = ((settings || []) as { key: string; value: any }[]).find((r) => r.key === "qbo_arty_open_bills")?.value ?? null;
+  const artyOpen: ArtyOpenBill[] = Array.isArray(artySnap?.bills) ? artySnap.bills : [];
+  const linkedIds = new Set<string>();
+  if (artyOpen.length) {
+    const { data: linked, error: lErr } = await supabase
+      .from("qb_commission_entry")
+      .select("qb_entity_id")
+      .eq("qb_entity_type", "Bill")
+      .neq("status", "voided")
+      .not("payment_split_id", "is", null)
+      .in("qb_entity_id", artyOpen.map((b) => String(b.id)));
+    if (lErr) throw lErr;
+    for (const r of (linked || []) as { qb_entity_id: string }[]) linkedIds.add(String(r.qb_entity_id));
+  }
+  const artyUnlinkedBills = artyOpen.filter((b) => !linkedIds.has(String(b.id)) && Number(b.balance) > 0.005);
+
   const budgetData = await loadBudgetData(supabase, todayET());
 
   return {
@@ -438,6 +472,8 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
     cushion,
     taxReservePct,
     advanceAccounts,
+    artyUnlinkedBills,
+    artyOpenBillsCheckedAt: artySnap?.checked_at ?? null,
     stageLabels: new Map<string, string>(
       ((stages || []) as { id: string; label: string }[]).map((r): [string, string] => [r.id, r.label]),
     ),

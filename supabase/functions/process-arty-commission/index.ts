@@ -792,6 +792,18 @@ serve(async (req) => {
       }
 
       if (advanceAppliedSoFar === null) throw new Error('Nothing to undo on this split.');
+      // A split whose advance was applied by the old Net Pay flow (a JE, not a VendorCredit) was moved into the
+      // two-step model by hand. Undoing step 1 here would delete its Bill but not that JE, so refuse.
+      const { data: vcRows } = await supabase
+        .from('qb_commission_entry')
+        .select('id')
+        .eq('payment_split_id', request.payment_split_id)
+        .eq('qb_entity_type', 'VendorCredit')
+        .eq('status', 'created')
+        .limit(1);
+      if (!vcRows || vcRows.length === 0) {
+        throw new Error('This advance was applied by the old Net Pay flow (a journal entry in QBO, not a vendor credit). Undo it in QBO; OVIS will not delete its Bill.');
+      }
       // Step 1 created: Bill, VendorCredit, $0 BillPayment. Delete in reverse link order; void each as we go
       // so a retry after a partial failure picks up where this stopped.
       const { data: created } = await supabase

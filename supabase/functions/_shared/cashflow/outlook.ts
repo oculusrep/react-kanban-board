@@ -418,7 +418,10 @@ export interface WeeklyPayment {
 }
 
 export interface ArtyOwed {
-  splitId: string;
+  /** null for an unlinked QBO Bill. */
+  splitId: string | null;
+  /** Set for "Arty Bill (not linked)". */
+  qbBillId: string | null;
   deal: string;
   amount: number;
   daysHeld: number | null;
@@ -426,12 +429,13 @@ export interface ArtyOwed {
   line: string;
 }
 
-/** Open Arty split remainders (advance applied, net not yet paid), longest held first. */
+/** Open Arty split remainders (advance applied, net not yet paid) and unlinked open Arty Bills, longest held first. */
 export function artyRemainders(data: CashData, today: string): ArtyOwed[] {
   return buildCashEvents(data, today, 1).owed
-    .filter((x) => x.type === 'arty_split' && x.arty?.advanceApplied != null && x.amount > 0.005 && x.splitId)
+    .filter((x) => ((x.type === 'arty_split' && x.arty?.advanceApplied != null && x.splitId) || x.type === 'arty_unlinked') && x.amount > 0.005)
     .map((x) => ({
-      splitId: x.splitId!,
+      splitId: x.splitId ?? null,
+      qbBillId: x.type === 'arty_unlinked' ? x.qbBillId ?? null : null,
       deal: x.deal,
       amount: r2(x.amount),
       daysHeld: x.daysHeld,

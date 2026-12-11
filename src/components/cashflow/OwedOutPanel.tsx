@@ -29,6 +29,7 @@ const TYPE_LABEL: Record<OwedItem['type'], string> = {
   split: 'Broker split',
   split_bill: 'Open QBO Bill',
   arty_split: 'Arty split owed',
+  arty_unlinked: 'Arty Bill (not linked)',
 };
 
 /** "Money owed out": referral fees, BOR payouts and broker splits on payments already received. */
@@ -126,6 +127,7 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
                   <td className="cf-num">{o.receivedDate || '—'}</td>
                   <td className={`r cf-num ${cls}`}>{o.daysHeld ?? '?'}d</td>
                   <td>
+                    {o.type === 'arty_unlinked' ? <span className="cf-faint">—</span> : (
                     <input
                       type="date"
                       min={today}
@@ -133,10 +135,11 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
                       disabled={busy === o.key}
                       onChange={(e) => setPlanned(o, e.target.value)}
                     />
+                    )}
                     {!o.plannedDate && <div className="cf-faint">default {o.effectiveDate === today ? 'today' : o.effectiveDate}</div>}
                   </td>
                   <td className="r">
-                    {o.type === 'split_bill' ? (
+                    {o.type === 'split_bill' || o.type === 'arty_unlinked' ? (
                       <span className="cf-faint">pay in QBO</span>
                     ) : o.type === 'arty_split' ? (
                       <button onClick={() => setOpenArty(openArty === o.key ? null : o.key)} className="cf-btn">
@@ -172,7 +175,8 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
       </div>
       <div className="cf-pb cf-faint">
         Referral fees and Arty/Greg splits on client payments received in the last {CASH_CONFIG.OWED_LOOKBACK_DAYS} days, plus open
-        OVIS split Bills. Arty splits with the advance applied stay here (any age) until the net is paid. Held: <span className="cf-pos">&lt;{CASH_CONFIG.OWED_AMBER_DAYS}d</span> · <span className="cf-warn">{CASH_CONFIG.OWED_AMBER_DAYS}–{CASH_CONFIG.OWED_RED_DAYS}d</span> · <span className="cf-neg">&gt;{CASH_CONFIG.OWED_RED_DAYS}d</span>.
+        OVIS split Bills. Arty splits with the advance applied stay here (any age) until the net is paid. "Arty Bill (not linked)" =
+        an open QBO Bill to his vendor that no OVIS split points to (pay it in QBO, or link it). Held: <span className="cf-pos">&lt;{CASH_CONFIG.OWED_AMBER_DAYS}d</span> · <span className="cf-warn">{CASH_CONFIG.OWED_AMBER_DAYS}–{CASH_CONFIG.OWED_RED_DAYS}d</span> · <span className="cf-neg">&gt;{CASH_CONFIG.OWED_RED_DAYS}d</span>.
       </div>
     </div>
   );

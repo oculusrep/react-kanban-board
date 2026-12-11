@@ -111,3 +111,21 @@ test('weekly check: partial net payment shows what is left; unapplied and fully 
 test('remainder task subject', () => {
   assert.equal(remainderSubject('Test Deal', 5833.34), 'Pay Arty remainder – Test Deal $5,833.34');
 });
+
+// Safety net: open QBO Bill to Arty's vendor Id that no OVIS split is linked to.
+test('unlinked open Arty Bill is owed as "Arty Bill (not linked)" and listed in owed_to_arty', () => {
+  const d = fixture({ applied: null });
+  (d as any).artyUnlinkedBills = [
+    { id: '8804', doc_number: null, txn_date: '2026-11-30', due_date: null, amount: 2083.33, balance: 2083.33, memo: null, account: 'Santos Real Estate Commission Draw' },
+    { id: '9999', doc_number: null, txn_date: '2026-12-31', due_date: null, amount: 500, balance: 500, memo: null, account: null }, // future-dated: calendar's job
+  ];
+  const s = buildCashEvents(d, TODAY);
+  const u = s.owed.filter((o) => o.type === 'arty_unlinked');
+  assert.equal(u.length, 1);
+  assert.equal(u[0].amount, 2083.33);
+  assert.equal(u[0].qbBillId, '8804');
+  assert.equal(u[0].daysHeld, 11);
+  const r = artyRemainders(d, TODAY);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].line, 'Owed to Arty: $2,083.33 on Arty Bill (not linked) — QBO Bill 8804 · Santos Real Estate Commission Draw, held 11 days');
+});

@@ -17,7 +17,7 @@ import { BUDGET_CONFIG, buildBudgetEvents, buildPayrollEvents } from './budget.t
 /** One row of "Money owed out": money in the bank that belongs to someone else. */
 export interface OwedItem {
   key: string;
-  type: 'referral' | 'split' | 'split_bill' | 'arty_split';
+  type: 'referral' | 'split' | 'split_bill' | 'arty_split' | 'arty_unlinked';
   payee: string;
   deal: string;
   dealId: string | null;
@@ -507,6 +507,40 @@ export function buildCashEvents(
       plannedDate: split.planned_pay_date,
       effectiveDate: date,
       qbBillId: b.qb_entity_id,
+    });
+  }
+
+  // 4b. Safety net: open QBO Bills to Arty's vendor Id that no OVIS split is linked to (e.g. made outside OVIS,
+  //     or by an old flow that didn't record them). Counted as owed until paid or linked. Future-dated Bills are
+  //     left to the calendar's scheduled items.
+  for (const b of data.artyUnlinkedBills ?? []) {
+    if (b.txn_date && b.txn_date > today) continue;
+    const amount = Math.round(Number(b.balance) * 100) / 100;
+    if (!(amount > 0.005)) continue;
+    const date = brokerPayoutDate(BROKER_IDS.arty, today);
+    const what = [b.memo, b.account].filter(Boolean).join(' · ');
+    raw.push({
+      date,
+      kind: 'split_bill',
+      label: `Arty Bill (not linked) — QBO Bill ${b.id}`,
+      amount: -amount,
+      detail: `${b.txn_date ? `Bill dated ${b.txn_date}` : 'Bill'}${what ? ` — ${what}` : ''}. Not linked to an OVIS split.`,
+    });
+    owed.push({
+      key: `arty-unlinked-${b.id}`,
+      type: 'arty_unlinked',
+      payee: data.brokerNames.get(BROKER_IDS.arty) || 'Arty',
+      deal: `Arty Bill (not linked) — QBO Bill ${b.id}${what ? ` · ${what}` : ''}`,
+      dealId: null,
+      paymentId: '',
+      splitId: null,
+      amount,
+      recouped: 0,
+      receivedDate: b.txn_date,
+      daysHeld: b.txn_date ? Math.max(0, daysBetween(b.txn_date, today)) : null,
+      plannedDate: null,
+      effectiveDate: date,
+      qbBillId: b.id,
     });
   }
 

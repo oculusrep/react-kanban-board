@@ -227,7 +227,56 @@ export async function refreshOvisBillBalances(
       .eq('id', e.id)
   }
   await settlePayrollMatchedArtySplits(supabase, entries, balances)
+  // Safety net: every open Bill to Arty's vendor (by Id), linked or not; the cash model keeps the unlinked ones.
+  try {
+    await refreshArtyOpenBills(supabase, connection)
+  } catch (e) {
+    console.error('[cash-refresh] Arty open-bill snapshot failed:', e)
+  }
   return { checked: entries.length, open }
+}
+
+export const ARTY_OPEN_BILLS_SETTING = 'qbo_arty_open_bills'
+
+/**
+ * Snapshot of every open QBO Bill to Arty's vendor (app_settings.qbo_arty_vendor Id — never by name), stored in
+ * app_settings.qbo_arty_open_bills. The cash model counts the ones no OVIS split is linked to as
+ * "Arty Bill (not linked)" (docs/ARTY_SPLIT_TWO_STEP_PAID.md, "Unlinked Arty Bills").
+ */
+export async function refreshArtyOpenBills(supabase: SupabaseClient, connection: QBConnection): Promise<{ open: number }> {
+  const { data: vs } = await supabase.from('app_settings').select('value').eq('key', 'qbo_arty_vendor').maybeSingle()
+  const vendorId = (vs?.value as { id?: string } | null)?.id
+  if (!vendorId) throw new Error('app_settings.qbo_arty_vendor is not set')
+  const bills: { id: string; doc_number: string | null; txn_date: string | null; due_date: string | null; amount: number; balance: number; memo: string | null; account: string | null }[] = []
+  for (let start = 1; ; start += 1000) {
+    const q = `SELECT * FROM Bill WHERE VendorRef = '${vendorId.replace(/'/g, '')}' STARTPOSITION ${start} MAXRESULTS 1000`
+    const res = await qbApiRequest<{ QueryResponse: { Bill?: any[] } }>(connection, 'GET', `query?query=${encodeURIComponent(q)}`)
+    const page = res.QueryResponse.Bill || []
+    for (const b of page) {
+      const balance = Number(b.Balance ?? 0)
+      if (!(balance > 0.005)) continue
+      const line = (b.Line || []).find((l: any) => l.AccountBasedExpenseLineDetail) || null
+      bills.push({
+        id: String(b.Id),
+        doc_number: b.DocNumber ?? null,
+        txn_date: b.TxnDate ?? null,
+        due_date: b.DueDate ?? null,
+        amount: Number(b.TotalAmt ?? 0),
+        balance,
+        memo: (line?.Description || b.PrivateNote || null),
+        account: line?.AccountBasedExpenseLineDetail?.AccountRef?.name ?? null,
+      })
+    }
+    if (page.length < 1000) break
+  }
+  const { error } = await supabase.from('app_settings').upsert({
+    key: ARTY_OPEN_BILLS_SETTING,
+    value: { checked_at: new Date().toISOString(), vendor_id: vendorId, bills },
+    description: 'Open QBO Bills to Arty\'s vendor (by Id), refreshed with the cash refresh. Cash tab counts the ones not linked to an OVIS split as "Arty Bill (not linked)".',
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'key' })
+  if (error) throw new Error(`Could not save ${ARTY_OPEN_BILLS_SETTING}: ${error.message}`)
+  return { open: bills.length }
 }
 
 /**

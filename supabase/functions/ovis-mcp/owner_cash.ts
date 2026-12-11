@@ -85,7 +85,7 @@ export async function toolGetWeeklyCashCheck(
     this_week: w.thisWeek,
     next_week: w.nextWeek,
     past_due: w.pastDue,
-    owed_to_arty: w.artyOwed.map((a) => ({ line: a.line, deal: a.deal, amount: a.amount, days_held: a.daysHeld, split_id: a.splitId })),
+    owed_to_arty: w.artyOwed.map((a) => ({ line: a.line, deal: a.deal, amount: a.amount, days_held: a.daysHeld, split_id: a.splitId, qb_bill_id: a.qbBillId })),
     safe_extra_pay_this_week: w.safeExtraPay,
     safe_extra_pay_basis: 'One-off extra owner pay before payroll tax, taken now, that keeps every day of the next 90 at or above the cushion.',
     regular_owner_pay_monthly: w.ownerPayMonthly,
