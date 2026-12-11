@@ -46,7 +46,9 @@ Each QBO entity is marked `voided` in `qb_commission_entry` as it is deleted, so
 
 - Migration `20261211131422_arty_split_two_step_paid` applied and recorded in `schema_migrations`. Applied through the Supabase Management API as one transaction, because `psql` couldn't reach the database from the build session. It also widens `qb_commission_entry.qb_entity_type` to `VendorCredit` and `BillPayment`; the first version of the code would have failed to record those rows.
 - `process-arty-commission` deployed.
-- **Not deployed:** `quickbooks-cash-refresh`, which carries the payroll auto-settle (`_shared/cash-refresh.ts`), and the frontend (merge to `main`). Until the frontend ships, the Payments tab still shows the old checkbox / Net Pay.
+- 2026-12-11 later: frontend shipped (`main` = `3906a5b`, Vercel success) and `quickbooks-cash-refresh` deployed (payroll auto-settle live).
+- Post-deploy check: Available Cash Now $3,683.76 before and after (book $8,696.43 − $5,012.67 owed out); no split has an advance applied yet, so the new cash paths are not exercised.
+- Arty's QBO advance balance was **$0.00** at deploy (snapshot 2026-12-11 18:42 UTC). Step 1's default is `min(split, live advance balance)`, so it shows $0.00 until his December draws post in QBO.
 
 ## Open items / caveats
 
