@@ -12,6 +12,7 @@ import {
   weeklyOccurrences,
 } from './calendar.ts';
 import { BankTxnRow, CashData, PaymentRow, STAGE } from './data.ts';
+import { BUDGET_CONFIG, buildBudgetEvents, buildPayrollEvents } from './budget.ts';
 
 /** One row of "Money owed out": money in the bank that belongs to someone else. */
 export interface OwedItem {
@@ -95,6 +96,12 @@ export interface CashSummary {
     qbAccountId: string | null;
   };
   taxReservePct: number;
+  /** Budget wiring (v1.7): what the budget replaced and what is still missing. */
+  budget: {
+    coveredBills: { name: string; reason: string }[];
+    excludedLines: { account: string; reason: string }[];
+    payrollEntered: boolean;
+  };
   notCounted: {
     pastDueCommitted: { count: number; total: number };
     belowThreshold: { count: number; total: number };
@@ -162,8 +169,33 @@ export function buildCashEvents(
 
   // 1. Scheduled payments + planned draws
   const payoffs: PayoffSchedule[] = [];
+  const coveredBills: { name: string; reason: string }[] = [];
   for (const s of data.scheduled) {
     if (!s.active) continue;
+
+    // Covered by the business budget (v1.7): don't count it twice.
+    const covered = BUDGET_CONFIG.COVERED_SCHEDULED[s.id];
+    if (covered) {
+      coveredBills.push({ name: s.name, reason: covered });
+      if (s.id === BUDGET_CONFIG.CARD_BILL_ID && s.day_of_month) {
+        // Charges already on the card still have to be paid: its current QBO balance, once.
+        const card = data.balances.find((b) => (b.fully_qualified_name || b.name) === BUDGET_CONFIG.CARD_QB_ACCOUNT_NAME);
+        const owedNow = card ? Math.abs(Number(card.current_balance) || 0) : 0;
+        const date = monthlyOccurrences(s.day_of_month, addDays(today, 1), end)[0];
+        if (date && owedNow > 0.005) {
+          raw.push({
+            date,
+            kind: 'scheduled',
+            label: `${s.name} — current balance`,
+            amount: -owedNow,
+            detail: `QBO balance of ${BUDGET_CONFIG.CARD_QB_ACCOUNT_NAME}; future card spend is in the budget lines`,
+            // Already-incurred expenses: counted in past months' actuals, not this month's tax base.
+            expense: false,
+          });
+        }
+      }
+      continue;
+    }
 
     // Dated schedule (e.g. the AMEX LOC repayment schedule): the installments ARE the payments.
     // No day_of_month, flat amount or QBO-balance payoff — the QBO liability is reconciliation only.
@@ -291,6 +323,9 @@ export function buildCashEvents(
     }
     if (payoff && remaining !== null) payoff.remainingAfter = Math.max(0, remaining);
   }
+
+  // 1b. Business budget (account_budget) and Mike's W-2 payroll (v1.7).
+  raw.push(...buildBudgetEvents(data, today, end), ...buildPayrollEvents(data, today, end));
 
   const receivedRecently = (p: PaymentRow) =>
     !!p.payment_received && !!p.payment_received_date && p.payment_received_date >= lookbackStart;
@@ -498,6 +533,11 @@ export function buildCashEvents(
     payoffs,
     arty: { advanceNow, advanceEnd: adv.endBalance, recouped: adv.recouped, qbAccountId: artyAccount },
     taxReservePct,
+    budget: {
+      coveredBills,
+      excludedLines: Object.entries(BUDGET_CONFIG.EXCLUDE_ACCOUNTS).map(([account, reason]) => ({ account, reason })),
+      payrollEntered: !!data.payroll,
+    },
     notCounted: { pastDueCommitted, belowThreshold, legacyReferral, legacySplit, excludedBills },
   };
 }

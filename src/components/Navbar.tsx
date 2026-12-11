@@ -178,6 +178,12 @@ export default function Navbar() {
   const { user, signOut, userRole } = useAuth();
   const { hasPermission } = usePermissions();
   const { canAccess } = useBrokerLiteAccess();
+  // 2025 Rob Report: same rule as its route in App.tsx (closed to broker_lite).
+  // KPI Dashboard: closed to broker_lite, same rule as its route in App.tsx.
+  const canViewKpiDashboard = ['admin', 'va', 'broker_full'].includes(userRole ?? '');
+  // Coach Dashboard: closed to broker_lite, same rule as its route in App.tsx.
+  const canViewCoachDashboard = ['admin', 'va', 'broker_full', 'coach'].includes(userRole ?? '');
+  const canViewRobReport2025 = ['admin', 'va', 'broker_full'].includes(userRole ?? '') || hasPermission('can_view_rob_report');
   // Same set as public.is_internal_user(); listing_staging RLS enforces it server-side.
   const isInternalRole = ['admin', 'broker_full', 'broker_lite', 'va'].includes(userRole ?? '');
   const { getRecentItems } = useRecentlyViewed();
@@ -531,6 +537,7 @@ export default function Navbar() {
                   >
                     📊 Reports
                   </button>
+                  {canViewRobReport2025 && (
                   <button
                     onClick={() => {
                       navigate('/reports/rob-report-2025');
@@ -540,6 +547,7 @@ export default function Navbar() {
                   >
                     📋 2025 Rob Report
                   </button>
+                  )}
                   {(userRole === 'admin' || hasPermission('can_access_payments_dashboard')) && (
                     <button
                       onClick={() => {
@@ -606,6 +614,7 @@ export default function Navbar() {
                       🏷️ NNN Listings
                     </button>
                   )}
+                  {canViewKpiDashboard && (
                   <button
                     onClick={() => {
                       navigate('/kpi-dashboard');
@@ -615,6 +624,8 @@ export default function Navbar() {
                   >
                     📈 KPI Dashboard
                   </button>
+                  )}
+                  {canViewCoachDashboard && (
                   <button
                     onClick={() => {
                       navigate('/coach-dashboard');
@@ -624,6 +635,7 @@ export default function Navbar() {
                   >
                     🏋️ Coach Dashboard
                   </button>
+                  )}
                   {hasPermission('can_view_goal_dashboard') && (
                     <button
                       onClick={() => {
@@ -686,6 +698,17 @@ export default function Navbar() {
                       className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors font-medium"
                     >
                       📧 Gmail Integration
+                    </button>
+                  )}
+                  {userRole === 'broker_lite' && (
+                    <button
+                      onClick={() => {
+                        navigate('/settings/gmail');
+                        setIsReportsMenuOpen(false);
+                      }}
+                      className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors font-medium"
+                    >
+                      📧 Gmail (send only)
                     </button>
                   )}
                   {(userRole === 'admin' || hasPermission('can_manage_portal_settings')) && (
@@ -1240,6 +1263,7 @@ export default function Navbar() {
                 >
                   📊 Reports
                 </button>
+                {canViewRobReport2025 && (
                 <button
                   onClick={() => {
                     navigate('/reports/rob-report-2025');
@@ -1249,6 +1273,7 @@ export default function Navbar() {
                 >
                   📋 2025 Rob Report
                 </button>
+                )}
                 {(userRole === 'admin' || hasPermission('can_access_payments_dashboard')) && (
                   <button
                     onClick={() => {
@@ -1315,6 +1340,7 @@ export default function Navbar() {
                     🏪 Merchants (Logos)
                   </button>
                 )}
+                {canViewKpiDashboard && (
                 <button
                   onClick={() => {
                     navigate('/kpi-dashboard');
@@ -1324,6 +1350,8 @@ export default function Navbar() {
                 >
                   📈 KPI Dashboard
                 </button>
+                )}
+                {canViewCoachDashboard && (
                 <button
                   onClick={() => {
                     navigate('/coach-dashboard');
@@ -1333,6 +1361,7 @@ export default function Navbar() {
                 >
                   🏋️ Coach Dashboard
                 </button>
+                )}
                 {hasPermission('can_view_goal_dashboard') && (
                   <button
                     onClick={() => {
@@ -1395,6 +1424,17 @@ export default function Navbar() {
                     className="w-full text-left px-4 py-2 rounded hover:bg-blue-50 text-gray-700"
                   >
                     📧 Gmail Integration
+                  </button>
+                )}
+                {userRole === 'broker_lite' && (
+                  <button
+                    onClick={() => {
+                      navigate('/settings/gmail');
+                      setIsMobileMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2 rounded hover:bg-blue-50 text-gray-700"
+                  >
+                    📧 Gmail (send only)
                   </button>
                 )}
                 {(userRole === 'admin' || hasPermission('can_manage_portal_settings')) && (

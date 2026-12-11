@@ -309,7 +309,7 @@ serve(async (req) => {
       return json(await ensureSiteSubmitFolder(asUser, service, body.siteSubmitId));
     }
 
-    if (internal === true) return json(await internalOp(op, body));
+    if (internal === true) return json(await internalOp(op, body, await hiddenRootsFor(asUser, service)));
 
     // Not internal: must be a portal user acting on a record they can see.
     const { data: contactId } = await asUser.rpc('portal_user_contact_id');
@@ -395,22 +395,60 @@ async function uploadLink(folder: string, rawName: string) {
   return { link: r.link as string, path, name };
 }
 
-async function internalOp(op: string, body: any): Promise<unknown> {
+/**
+ * Deal-team scope (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md). For a scoped broker,
+ * the mapped Dropbox folders of deals and site submits they cannot see. null = the
+ * caller is unrestricted (admin, va). Asked AS the caller, so RLS decides; fails closed.
+ */
+async function hiddenRootsFor(asUser: SupabaseClient, service: SupabaseClient): Promise<string[] | null> {
+  const { data: scope, error } = await asUser.rpc('visible_deal_ids');
+  if (error) throw new HttpError(403, 'permission_check_failed');
+  if (scope === null) return null;
+  const visibleDeals = new Set(scope as string[]);
+  const rows: { entity_type: string; entity_id: string; dropbox_folder_path: string | null }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error: mErr } = await service.from('dropbox_mapping')
+      .select('entity_type, entity_id, dropbox_folder_path')
+      .in('entity_type', ['deal', 'site_submit']).order('id').range(from, from + 999);
+    if (mErr) throw new Error(`dropbox_mapping lookup failed: ${mErr.message}`);
+    rows.push(...((data ?? []) as typeof rows));
+    if (!data || data.length < 1000) break;
+  }
+  const submitIds = rows.filter((r) => r.entity_type === 'site_submit').map((r) => r.entity_id);
+  const visibleSubmits = new Set<string>();
+  for (let i = 0; i < submitIds.length; i += 200) {
+    const { data, error: sErr } = await asUser.from('site_submit').select('id').in('id', submitIds.slice(i, i + 200));
+    if (sErr) throw new HttpError(403, 'permission_check_failed');
+    for (const r of data ?? []) visibleSubmits.add(r.id as string);
+  }
+  return rows
+    .filter((r) => r.dropbox_folder_path && (r.entity_type === 'deal'
+      ? !visibleDeals.has(r.entity_id)
+      : !visibleSubmits.has(r.entity_id)))
+    // Stored paths are trusted data, not caller input: normalise without cleanPath's 400s.
+    .map((r) => String(r.dropbox_folder_path).trim().replace(/\/+$/, ''));
+}
+
+async function internalOp(op: string, body: any, hiddenRoots: string[] | null): Promise<unknown> {
+  const hidden = (path: string) => !!hiddenRoots && hiddenRoots.some((root) => within(path, root));
   const inBase = (p: unknown) => {
     const path = cleanPath(p);
     if (!within(path, BASE)) throw new HttpError(403, 'Path outside allowed directory');
+    // Same 404 as a missing record, so another team's folder is not confirmed to exist.
+    if (hidden(path)) throw new HttpError(404, 'Not found');
     return path;
   };
+  const visibleEntries = (entries: any[]) => entries.filter((e) => !hidden(String(e.path_display ?? e.path ?? '')));
 
   switch (op) {
     case 'exists':
       return { exists: await exists(inBase(body.path)) };
     case 'list': {
-      const entries = await listAll(inBase(body.path), body.recursive !== false);
+      const entries = visibleEntries(await listAll(inBase(body.path), body.recursive !== false));
       return { files: entries.filter((e) => !String(e.name).endsWith('.sfdb')).map(toFile) };
     }
     case 'list_raw':
-      return { entries: await listAll(inBase(body.path), body.recursive === true) };
+      return { entries: visibleEntries(await listAll(inBase(body.path), body.recursive === true)) };
     case 'latest_cursor': {
       const r = await dbx('files/list_folder/get_latest_cursor', {
         path: inBase(body.path), recursive: true, include_deleted: false,

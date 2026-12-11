@@ -7,6 +7,7 @@ import geocodingService from '../../../services/geocodingService';
 import UserByIdDisplay from '../../shared/UserByIdDisplay';
 import ListingTimeline, { CalcBadge } from '../../listings/ListingTimeline';
 import FileManager from '../../FileManager/FileManager';
+import CompContactsTab from '../../comps/CompContactsTab';
 import PortalChatTab from '../../portal/PortalChatTab';
 import {
   CompProperty, LeaseComp, SaleComp, OperatingMemorandum, CompNote, CompAvailability,
@@ -21,7 +22,7 @@ import {
   capRateFromNoiPrice, pricePsf, salesPsf, buildRentSchedule, leaseExpiration,
 } from '../../../lib/compCalculators';
 
-type Tab = 'overview' | 'leases' | 'sales' | 'om' | 'availability' | 'files' | 'notes';
+type Tab = 'overview' | 'leases' | 'sales' | 'om' | 'availability' | 'contacts' | 'files' | 'notes';
 
 interface CompDetailSlideoutProps {
   comp: CompProperty | null;                      // existing comp being viewed/edited
@@ -29,6 +30,8 @@ interface CompDetailSlideoutProps {
   onClose: () => void;
   onSaved?: (compId: string) => void;             // fired after any change that affects the map
   topOffset?: number;
+  /** Distance from the right edge, so it can sit beside another sidebar (the map's listing sidebar). */
+  rightOffset?: number;
   /** Map only: start placing this unmapped comp by clicking the map. Off the map, the
    *  banner links to /mapping?place-comp=<id> instead. */
   onStartDroppingPin?: (compId: string) => void;
@@ -274,7 +277,7 @@ function draftToPayload(d: Draft): any {
 // MAIN SLIDEOUT
 // ===========================================================================
 const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
-  comp, createAt, onClose, onSaved, topOffset = 0, onStartDroppingPin, isDroppingPin,
+  comp, createAt, onClose, onSaved, topOffset = 0, rightOffset = 0, onStartDroppingPin, isDroppingPin,
 }) => {
   const { zIndex, bringToFront } = useOverlayStack();
   const [tab, setTab] = useState<Tab>('overview');
@@ -423,8 +426,8 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
   return (
     <div
       onMouseDown={bringToFront}
-      className="fixed right-0 bg-white border-l border-gray-200 shadow-xl flex flex-col w-[560px]"
-      style={{ zIndex, top: `${67 + topOffset}px`, height: `calc(100vh - ${67 + topOffset}px - 20px)` }}
+      className="fixed bg-white border-l border-gray-200 shadow-xl flex flex-col w-[560px]"
+      style={{ zIndex, right: `${rightOffset}px`, top: `${67 + topOffset}px`, height: `calc(100vh - ${67 + topOffset}px - 20px)` }}
     >
       <CompHeader
         draft={draft}
@@ -477,13 +480,14 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
 
       {compId && (
         <>
-          <div className="flex border-b border-gray-200 px-3 flex-shrink-0">
+          <div className="flex border-b border-gray-200 px-3 flex-shrink-0 overflow-x-auto whitespace-nowrap">
             {([
               ['overview', 'Overview'],
               ['leases', `Leases (${leases.length})`],
               ['sales', `Sales (${sales.length})`],
               ['om', `OM (${oms.length})`],
               ['availability', `Availability (${avails.length})`],
+              ['contacts', 'Contacts'],
               ['files', 'Files'],
               ['notes', 'Chat'],
             ] as [Tab, string][]).map(([key, label]) => (
@@ -524,6 +528,7 @@ const CompDetailSlideout: React.FC<CompDetailSlideoutProps> = ({
                 reload={() => { loadChildren(compId); onSaved?.(compId); }}
                 onDirtyChange={setChildDirty} />
             )}
+            {tab === 'contacts' && <CompContactsTab compId={compId} />}
             {tab === 'files' && (
               <FileManager entityType="comp_property" entityId={compId} />
             )}
@@ -1421,8 +1426,10 @@ const OmTab: React.FC<{
           <Field label="Broker"><input className={inputCls} value={f.broker_name} onChange={set('broker_name')} /></Field>
           <Field label="Brokerage"><input className={inputCls} value={f.brokerage} onChange={set('brokerage')} /></Field>
           <Field label="List Date"><input type="date" className={inputCls} value={f.list_date} onChange={set('list_date')} /></Field>
-          <Field label="Asking Price"><input className={inputCls} value={f.asking_price} onChange={set('asking_price')} /></Field>
-          <Field label="Asking Cap %"><input className={inputCls} value={f.asking_cap_rate} onChange={set('asking_cap_rate')} /></Field>
+          <NumField label="Asking Price" kind="currency" value={f.asking_price}
+            onChange={(v) => setF((p) => ({ ...p, asking_price: v }))} />
+          <NumField label="Asking Cap %" kind="percent" decimals={2} value={f.asking_cap_rate}
+            onChange={(v) => setF((p) => ({ ...p, asking_cap_rate: v }))} />
           <Field label="Source URL"><input className={inputCls} value={f.source_url} onChange={set('source_url')} /></Field>
           <Field label="Lease in Place" className="col-span-2">
             <select className={inputCls} value={f.lease_comp_id} onChange={set('lease_comp_id')}>

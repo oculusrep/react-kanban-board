@@ -27,7 +27,21 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 
 export type Caller =
   | { kind: 'service'; via: 'cron_secret' | 'service_role' }
-  | { kind: 'internal_user'; authUserId: string };
+  | {
+      kind: 'internal_user';
+      authUserId: string;
+      /** The caller's JWT, for building an RLS-bound client (userClient). */
+      bearer: string;
+      /** public.user.id, or null if the login has no OVIS user row. */
+      userId: string | null;
+      ovisRole: string | null;
+      /**
+       * Deal-team scope from public.visible_deal_ids(): null = unrestricted
+       * (admin, va); otherwise the only deal ids this caller may touch.
+       * See docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md.
+       */
+      dealScope: Set<string> | null;
+    };
 
 export interface CallerPolicy {
   allowService: boolean;
@@ -102,5 +116,87 @@ export async function authorizeCaller(
     console.warn(`[caller-auth] denied non-internal caller ${authData.user.id}`);
     return deny(403, 'forbidden', cors);
   }
-  return { kind: 'internal_user', authUserId: authData.user.id };
+
+  // Deal-team scope, asked AS the user so the database's rule is the only one.
+  // Fails closed: if the scope can't be read, the caller gets nothing.
+  const [scopeRes, roleRes, idRes] = await Promise.all([
+    asUser.rpc('visible_deal_ids'),
+    asUser.rpc('get_user_role'),
+    asUser.rpc('current_ovis_user_id'),
+  ]);
+  if (scopeRes.error || roleRes.error || idRes.error) {
+    console.error('[caller-auth] deal scope lookup failed:',
+      scopeRes.error?.message ?? roleRes.error?.message ?? idRes.error?.message);
+    return deny(403, 'permission_check_failed', cors);
+  }
+  const ids = scopeRes.data as string[] | null;
+  return {
+    kind: 'internal_user',
+    authUserId: authData.user.id,
+    bearer,
+    userId: (idRes.data as string | null) ?? null,
+    ovisRole: (roleRes.data as string | null) ?? null,
+    dealScope: ids === null ? null : new Set(ids),
+  };
+}
+
+/** Service callers and admins. */
+export function isAdminCaller(caller: Caller): boolean {
+  return caller.kind === 'service' || caller.ovisRole === 'admin';
+}
+
+/** True when the caller is not limited to a deal-team scope (service, admin, va). */
+export function isUnscoped(caller: Caller): boolean {
+  return caller.kind === 'service' || caller.dealScope === null;
+}
+
+/** May this caller read or act on this deal? */
+export function canSeeDeal(caller: Caller, dealId: string | null | undefined): boolean {
+  if (caller.kind === 'service' || caller.dealScope === null) return true;
+  return !!dealId && caller.dealScope.has(dealId);
+}
+
+/**
+ * 404 rather than 403 for an out-of-scope deal, so the response does not confirm
+ * that a deal the caller cannot see exists.
+ */
+export function denyDeal(cors: Record<string, string> = {}): Response {
+  return deny404('deal_not_found', cors);
+}
+
+export function denyAdminOnly(cors: Record<string, string> = {}): Response {
+  return deny(403, 'admin_only', cors);
+}
+
+function deny404(error: string, cors: Record<string, string>): Response {
+  return new Response(JSON.stringify({ error }), {
+    status: 404,
+    headers: { ...cors, 'Content-Type': 'application/json' },
+  });
+}
+
+/**
+ * A Supabase client that runs AS the internal-user caller, so RLS applies.
+ * Use it to filter ids a service-role query would otherwise return unscoped.
+ */
+export function userClient(caller: Extract<Caller, { kind: 'internal_user' }>) {
+  return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    global: { headers: { Authorization: `Bearer ${caller.bearer}` } },
+    auth: { persistSession: false },
+  });
+}
+
+/**
+ * Gmail connections a non-admin internal caller owns. gmail_connection.user_id
+ * holds public.user.id (RLS policy) — for some early rows it equals the auth id,
+ * so both are matched.
+ */
+export async function ownConnectionIds(
+  db: { from: (t: string) => any },
+  caller: Extract<Caller, { kind: 'internal_user' }>,
+): Promise<string[]> {
+  const ids = [caller.userId, caller.authUserId].filter((x): x is string => !!x);
+  const { data, error } = await db.from('gmail_connection').select('id').eq('send_only', false).in('user_id', ids);
+  if (error) throw new Error(`gmail_connection lookup failed: ${error.message}`);
+  return ((data ?? []) as { id: string }[]).map((r) => r.id);
 }

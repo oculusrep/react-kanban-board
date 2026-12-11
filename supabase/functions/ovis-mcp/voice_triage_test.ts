@@ -877,3 +877,44 @@ Deno.test('find_intel_note clips a long file chunk so it stays speakable', async
   assert(out.results[0].text.length <= 401, out.results[0].text.length);
   assert(out.results[0].text.endsWith('…'));
 });
+
+// ---------------------------------------------------------------------------
+// Deal-team scope (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md)
+// ---------------------------------------------------------------------------
+
+const scoped = (ctx: Ctx, deals: string[], role = 'broker_full'): Ctx => ({ ...ctx, access: { deals: new Set(deals), role } });
+
+Deno.test('scope: find_deal drops deals outside the caller\'s teams', async () => {
+  const deals = [
+    { deal_id: 'mine', deal_name: 'Client A - Site 1', stage: null, client: null, address: null, city: null, state: null, matched_on: [] },
+    { deal_id: 'theirs', deal_name: 'Client A - Site 2', stage: null, client: null, address: null, city: null, state: null, matched_on: [] },
+  ];
+  const { store } = fakeStore({ deals });
+  const r: any = await findDeal({ query: 'client a' }, scoped(ctxFor(store, [], () => ({ status: 200, body: {} })), ['mine']));
+  assertEquals(r.deals.map((d: any) => d.deal_id), ['mine']);
+});
+
+Deno.test('scope: update_deal and log_deal_note refuse another team\'s deal, with the not-found wording', async () => {
+  const { store, writes } = fakeStore({ deal: { id: 'deal-1', deal_name: 'Client A - Site 1', probability: 40 } });
+  const ctx = scoped(ctxFor(store, [], () => ({ status: 200, body: {} })), ['some-other-deal']);
+  await assertRejects(() => updateDeal({ deal_id: 'deal-1', fields: { probability: 50 } }, ctx), ToolFailure, 'no deal with that id');
+  await assertRejects(() => logDealNote({ deal_id: 'deal-1', note: 'hello' }, ctx), ToolFailure, 'no deal with that id');
+  assertEquals(writes.filter(([k]) => k === 'updateDeal' || k === 'insertNote').length, 0);
+});
+
+Deno.test('scope: create_contact will not attach to another team\'s deal', async () => {
+  const { store } = fakeStore({ deal: { id: 'deal-1', deal_name: 'Client A - Site 1' } });
+  const ctx = scoped(ctxFor(store, [], () => ({ status: 200, body: {} })), []);
+  await assertRejects(() => createContact({ first_name: 'Pat', last_name: 'Lee', deal_id: 'deal-1' }, ctx), ToolFailure, 'no deal with that id');
+});
+
+Deno.test('scope: broker_lite gets no Intel; broker_full loses notes filed on other teams\' deals', async () => {
+  const { store } = fakeStore({ intel: [intelHit({ entry_id: 'e-mine', content: 'client-a mine' }), intelHit({ entry_id: 'e-theirs', content: 'client-a theirs' })] });
+  store.intelDealLinks = (ids) => Promise.resolve(new Map(ids.filter((i) => i === 'e-theirs').map((i) => [i, ['their-deal']])));
+  const base = ctxFor(store, [], () => ({ status: 200, body: {} }));
+  await assertRejects(() => findIntelNote({ query: 'client-a' }, scoped(base, ['my-deal'], 'broker_lite')), ToolFailure, 'not available');
+  const r: any = await findIntelNote({ query: 'client-a' }, scoped(base, ['my-deal']));
+  assertEquals(r.results.map((x: any) => x.entry_id), ['e-mine']);
+  const all: any = await findIntelNote({ query: 'client-a' }, base);
+  assertEquals(all.count, 2);
+});

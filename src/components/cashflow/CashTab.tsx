@@ -11,6 +11,7 @@ import { CleanupSummary } from './CleanupScreen';
 import { OwedOutPanel, owedUrgency } from './OwedOutPanel';
 import { ProjectionPanel } from './ProjectionPanel';
 import { CreditFacilityEditor } from './CreditFacilityEditor';
+import { BudgetVsActualPanel } from './BudgetVsActualPanel';
 import { CF, Money, money, OutsideCf, useCfFonts } from './cfTheme';
 
 const KIND_LABEL: Record<CashEventKind, string> = {
@@ -21,6 +22,8 @@ const KIND_LABEL: Record<CashEventKind, string> = {
   split_bill: 'QBO Bill',
   commission: 'Commission',
   tax: 'Tax reserve',
+  budget: 'Budget',
+  payroll: 'Payroll',
 };
 
 function formatDay(d: string) {
@@ -284,6 +287,7 @@ export default function CashTab() {
             onChanged={reload}
           />
           <ProjectionPanel data={data} today={today} />
+          <BudgetVsActualPanel data={data} today={today} />
         </div>
       </div>
 

@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { RedirectHome } from './RouteGuards';
 import { useBrokerLiteAccess } from '../hooks/useBrokerLiteAccess';
 import { supabase } from '../lib/supabaseClient';
 import { RolePermissions } from '../types/permissions';
@@ -13,17 +14,8 @@ function Spinner() {
 }
 
 function AccessDenied() {
-  return (
-    <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: '#F8FAFC' }}>
-      <div className="bg-white p-8 rounded-lg max-w-md text-center" style={{ border: '1px solid #8FA9C8' }}>
-        <h2 className="text-2xl font-bold mb-2" style={{ color: '#002147' }}>Not available</h2>
-        <p className="mb-4" style={{ color: '#4A6B94' }}>
-          This area hasn't been turned on for your account.
-        </p>
-        <Link to="/mapping" style={{ color: '#4A6B94' }} className="underline">Back to the map</Link>
-      </div>
-    </div>
-  );
+  // Same answer as the hidden menu item: the user goes back to their home page.
+  return <RedirectHome />;
 }
 
 /** Blocks a page for broker_lite unless the permission is explicitly on. */

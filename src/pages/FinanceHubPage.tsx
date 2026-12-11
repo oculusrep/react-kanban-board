@@ -150,6 +150,15 @@ export default function FinanceHubPage() {
           bgColor: 'bg-slate-50',
           borderColor: 'border-slate-300',
         },
+        {
+          title: 'Will it pay? — Cash plan',
+          description: 'Private: Base / Upside / Downside by deal (In or Not sure, no probability), loan needed and owner pay supported.',
+          icon: <Wallet className="h-8 w-8" />,
+          path: '/admin/cash-plan',
+          color: 'text-slate-700',
+          bgColor: 'bg-slate-50',
+          borderColor: 'border-slate-300',
+        },
       ]
     : [];
 

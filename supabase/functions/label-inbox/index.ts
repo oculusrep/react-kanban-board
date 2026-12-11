@@ -32,7 +32,7 @@ import {
   getOrCreateLabel,
   modifyMessageLabels,
 } from '../_shared/gmail.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, denyAdminOnly, isAdminCaller } from '../_shared/caller-auth.ts';
 import { PERSONAL_SENDER_DOMAINS, PERSONAL_SENDER_ADDRESSES } from '../_shared/tier1.ts';
 import {
   LABEL, decide, ruleFor,
@@ -217,6 +217,8 @@ serve(async (req) => {
   // Service or internal user. The response counts mail but echoes no subjects.
   const caller = await authorizeCaller(req, { allowService: true, allowInternalUser: true }, corsHeaders);
   if (caller instanceof Response) return caller;
+  // Mailbox maintenance across every connected mailbox: cron/service or admin only.
+  if (!isAdminCaller(caller)) return denyAdminOnly(corsHeaders);
 
   const started = Date.now();
   let dryRun = true;
@@ -273,7 +275,7 @@ serve(async (req) => {
       label: String(r.label),
     }));
 
-    let q = supabase.from('gmail_connection').select('*').eq('is_active', true);
+    let q = supabase.from('gmail_connection').select('*').eq('send_only', false).eq('is_active', true);
     if (onlyMailbox) q = q.eq('google_email', onlyMailbox);
     const { data: connections, error } = await q;
     if (error) throw new Error(`connections: ${error.message}`);

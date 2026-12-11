@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { DateReviewPanel } from '../components/cashplan/DateReviewPanel';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { Bars3Icon } from '@heroicons/react/24/outline';
@@ -646,6 +647,11 @@ const PaymentDashboardPage: React.FC = () => {
             Track payments, broker commissions, and referral fees
           </p>
         </div>
+      </div>
+
+      {/* Monthly payment-date review (cash plan, Part C) — admin-only, hidden when empty */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6">
+        <DateReviewPanel />
       </div>
 
       {/* Tabs */}

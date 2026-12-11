@@ -18,7 +18,7 @@
  */
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, isAdminCaller, ownConnectionIds } from '../_shared/caller-auth.ts';
 import { refreshAccessToken, isTokenExpired, modifyMessageLabels, getOrCreateLabel } from '../_shared/gmail.ts';
 
 const corsHeaders = {
@@ -70,6 +70,11 @@ serve(async (req) => {
     .maybeSingle();
   if (readErr) return json({ success: false, error: `read: ${readErr.message}` }, 500);
   if (!row) return json({ success: false, error: 'commitment not found' }, 404);
+  // Non-admins act only on commitments from their own mailbox.
+  if (caller.kind === 'internal_user' && !isAdminCaller(caller)
+      && !(await ownConnectionIds(supabase, caller)).includes(String(row.gmail_connection_id))) {
+    return json({ success: false, error: 'commitment not found' }, 404);
+  }
 
   // ---- NOT A PERSON: stop offering "Add contact" for this address. The
   // address is taken FROM THE ROW, never from the request body, so a caller
@@ -110,6 +115,7 @@ serve(async (req) => {
     const { data: conn } = await supabase
       .from('gmail_connection')
       .select('id, google_email, access_token, refresh_token, token_expires_at')
+      .eq('send_only', false)
       .eq('id', row.gmail_connection_id)
       .maybeSingle();
     if (!conn) return 'no gmail_connection on this commitment';

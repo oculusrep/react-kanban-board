@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { usePermissions } from "../hooks/usePermissions";
+import { useBrokerLiteAccess } from "../hooks/useBrokerLiteAccess";
 import { RolePermissions } from "../types/permissions";
 
 interface ReportCard {
@@ -12,12 +13,15 @@ interface ReportCard {
   icon: string;
   adminOnly?: boolean;
   permission?: keyof RolePermissions; // Add permission check
+  /** broker_lite only: same toggle as the card's route guard (BrokerLiteRoute). */
+  brokerLitePermission?: keyof RolePermissions;
 }
 
 export default function ReportsPage() {
   const navigate = useNavigate();
   const { userRole } = useAuth();
   const { hasPermission, loading } = usePermissions();
+  const { canAccess } = useBrokerLiteAccess();
 
   // Set page title
   useEffect(() => {
@@ -174,7 +178,8 @@ export default function ReportsPage() {
       name: "Starbucks Pipeline Report",
       description: "Pre-Submittal through At Lease/PSA, ranked by which deal is next — drag to reorder, export to Excel",
       route: "/reports/starbucks-pipeline",
-      icon: "📋"
+      icon: "📋",
+      brokerLitePermission: "can_view_site_submits"
     }
   ];
 
@@ -182,6 +187,11 @@ export default function ReportsPage() {
   const visibleReports = reports.filter(report => {
     // Keep old adminOnly check for backwards compatibility
     if (report.adminOnly && userRole !== 'admin') {
+      return false;
+    }
+
+    // Cards whose route is closed to broker_lite unless toggled on
+    if (report.brokerLitePermission && !canAccess(report.brokerLitePermission)) {
       return false;
     }
 

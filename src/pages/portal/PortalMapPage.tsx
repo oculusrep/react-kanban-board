@@ -24,6 +24,7 @@ import StarbucksAtlasLogosLayer from '../../components/mapping/layers/StarbucksA
 import StarbucksLicensedStoreLayer from '../../components/mapping/layers/StarbucksLicensedStoreLayer';
 import StarbucksSlideout from '../../components/mapping/slideouts/StarbucksSlideout';
 import { supabase } from '../../lib/supabaseClient';
+import { clientSeesAllStages } from '../../components/client-pipeline/pipelineConfig';
 
 // Client-visible stages (filtered view for portal users)
 // Note: Stage names must match database format exactly (no spaces around dashes)
@@ -75,6 +76,10 @@ function PortalMapContent() {
 
   // Show broker features only when internal user AND in broker view mode
   const showBrokerFeatures = isInternalUser && viewMode === 'broker';
+  // Stage scope: brokers, and accounts configured to see every stage, get the full list.
+  const showAllStages =
+    showBrokerFeatures ||
+    clientSeesAllStages(selectedClientId ? [selectedClientId] : accessibleClients.map((c) => c.id));
 
   const [mapInstance, setMapInstance] = useState<google.maps.Map | null>(null);
   const [isStreetViewActive, setIsStreetViewActive] = useState(false);
@@ -188,12 +193,12 @@ function PortalMapContent() {
   // Update visible stages when view mode changes
   // Brokers see all stages, clients see filtered list
   useEffect(() => {
-    if (showBrokerFeatures) {
+    if (showAllStages) {
       setVisibleStages(new Set(getAllStages()));
     } else {
       setVisibleStages(new Set(CLIENT_VISIBLE_STAGES));
     }
-  }, [showBrokerFeatures]);
+  }, [showAllStages]);
 
   // Refresh site submits layer when portal-wide refresh is triggered (e.g., from Pipeline page)
   useEffect(() => {
@@ -317,7 +322,7 @@ function PortalMapContent() {
   // Handle stage counts update from layer
   const handleStageCountsUpdate = useCallback((counts: Record<string, number>) => {
     // Broker view: show all stage counts; Client view: filter to visible stages only
-    if (showBrokerFeatures) {
+    if (showAllStages) {
       setStageCounts(counts);
     } else {
       const filteredCounts: Record<string, number> = {};
@@ -328,7 +333,7 @@ function PortalMapContent() {
       });
       setStageCounts(filteredCounts);
     }
-  }, [showBrokerFeatures]);
+  }, [showAllStages]);
 
   // Handle address search - address param is used when suggestion is selected (to avoid state timing issues)
   const handleSearch = async (address?: string) => {
@@ -389,7 +394,7 @@ function PortalMapContent() {
   // Handle category toggle
   const handleCategoryToggle = useCallback((categoryStages: string[]) => {
     // Broker view: use all category stages; Client view: filter to visible stages only
-    const stagesToToggle = showBrokerFeatures
+    const stagesToToggle = showAllStages
       ? categoryStages
       : categoryStages.filter(s => CLIENT_VISIBLE_STAGES.includes(s));
 
@@ -404,13 +409,13 @@ function PortalMapContent() {
       }
       return newSet;
     });
-  }, [showBrokerFeatures]);
+  }, [showAllStages]);
 
   // Handle show all stages
   const handleShowAll = useCallback(() => {
     // Broker view: show all stages; Client view: show only visible stages
-    setVisibleStages(new Set(showBrokerFeatures ? getAllStages() : CLIENT_VISIBLE_STAGES));
-  }, [showBrokerFeatures]);
+    setVisibleStages(new Set(showAllStages ? getAllStages() : CLIENT_VISIBLE_STAGES));
+  }, [showAllStages]);
 
   // Handle hide all stages
   const handleHideAll = useCallback(() => {
@@ -532,8 +537,8 @@ function PortalMapContent() {
 
   // Filter stage categories - brokers see all, clients see filtered list
   const filteredStageCategories = useMemo(() => {
-    // Broker view: show all stage categories
-    if (showBrokerFeatures) {
+    // Broker view (or an all-stages account): show all stage categories
+    if (showAllStages) {
       const allCategories: Record<string, { label: string; stages: string[] }> = {};
       Object.entries(STAGE_CATEGORIES).forEach(([key, category]) => {
         allCategories[key] = {
@@ -559,7 +564,7 @@ function PortalMapContent() {
     });
 
     return filtered;
-  }, [showBrokerFeatures]);
+  }, [showAllStages]);
 
   // Handle status change from sidebar - refresh the map layer and trigger portal-wide refresh
   const handleStatusChange = useCallback((_siteSubmitId: string, _newStageId: string, _newStageName: string) => {

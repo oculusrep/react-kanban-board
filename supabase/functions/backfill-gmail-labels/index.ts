@@ -15,7 +15,7 @@ import {
   refreshAccessToken,
   isTokenExpired,
 } from '../_shared/gmail.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, denyAdminOnly, isAdminCaller } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -42,6 +42,8 @@ serve(async (req) => {
   // Caller authorization — see _shared/caller-auth.ts. Manual ops tool with no UI caller. Its response echoes email subjects.
   const caller = await authorizeCaller(req, { allowService: true, allowInternalUser: true }, corsHeaders);
   if (caller instanceof Response) return caller;
+  // Mailbox maintenance across every connected mailbox: cron/service or admin only.
+  if (!isAdminCaller(caller)) return denyAdminOnly(corsHeaders);
 
   const startTime = Date.now();
   const results: BackfillResult[] = [];
@@ -133,6 +135,7 @@ serve(async (req) => {
       const { data: connection, error: connError } = await supabase
         .from('gmail_connection')
         .select('*')
+        .eq('send_only', false)
         .eq('id', connectionId)
         .single();
 

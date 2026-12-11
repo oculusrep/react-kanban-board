@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMasterSearch, SearchResult } from '../hooks/useMasterSearch';
 import { useBrokerLiteAccess } from '../hooks/useBrokerLiteAccess';
 import AdvancedSearchModal from './AdvancedSearchModal';
+import { useObjectWindows } from './windows/ObjectWindowProvider';
 import { supabase } from '../lib/supabaseClient';
 
 interface MasterSearchBoxProps {
@@ -27,6 +28,7 @@ const MasterSearchBox: React.FC<MasterSearchBoxProps> = ({
   const searchRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const { windowsEnabled, openObject } = useObjectWindows();
 
   // Test database connectivity on mount
   useEffect(() => {
@@ -148,6 +150,9 @@ const MasterSearchBox: React.FC<MasterSearchBoxProps> = ({
 
     if (onSelect) {
       onSelect(result);
+    } else if (result.type === 'deal' && windowsEnabled) {
+      // Opt-in users: open the deal over the current page instead of leaving it.
+      openObject({ type: 'deal', id: result.id, title: result.title });
     } else if (result.url) {
       navigate(result.url);
     }

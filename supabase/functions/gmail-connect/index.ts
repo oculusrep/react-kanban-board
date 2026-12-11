@@ -7,6 +7,8 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
+import { getUserIdFromAuthHeader } from '../_shared/jwt.ts';
+import { signState, connectModeForRole, type GmailConnectMode } from '../_shared/oauth-state.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -17,11 +19,16 @@ const corsHeaders = {
 const GOOGLE_CLIENT_ID = Deno.env.get('GOOGLE_CLIENT_ID')!;
 const GOOGLE_REDIRECT_URI = Deno.env.get('GOOGLE_REDIRECT_URI')!;
 
-// Gmail scopes needed
-// gmail.modify includes read + ability to add/remove labels
-// gmail.send allows sending emails on behalf of the user
-const SCOPES = [
+// Full mailbox: gmail.modify (read + labels) and gmail.send.
+const FULL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/userinfo.email',
+].join(' ');
+
+// Send only: gmail.send cannot list, read or label mail. userinfo.email is the Google
+// account's address, needed to know which mailbox was connected.
+const SEND_ONLY_SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
   'https://www.googleapis.com/auth/userinfo.email',
 ].join(' ');
@@ -42,14 +49,11 @@ serve(async (req) => {
       );
     }
 
-    // Extract user from JWT
-    const token = authHeader.replace('Bearer ', '');
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    const userEmail = payload.email;
-
-    if (!userEmail) {
+    // Verified JWT -> auth user id (the state the callback trusts is built from this).
+    const authUserId = await getUserIdFromAuthHeader(authHeader);
+    if (!authUserId) {
       return new Response(
-        JSON.stringify({ error: 'Invalid token - no email' }),
+        JSON.stringify({ error: 'Invalid token' }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -62,8 +66,8 @@ serve(async (req) => {
     // Get user from database
     const { data: user, error: userError } = await supabase
       .from('user')
-      .select('id')
-      .eq('email', userEmail)
+      .select('id, ovis_role')
+      .eq('auth_user_id', authUserId)
       .single();
 
     if (userError || !user) {
@@ -73,14 +77,19 @@ serve(async (req) => {
       );
     }
 
+    const mode: GmailConnectMode = connectModeForRole(user.ovis_role);
+
     // Check if user already has a Gmail connection
     const { data: existingConnection } = await supabase
       .from('gmail_connection')
-      .select('id, google_email, is_active')
+      .select('id, google_email, is_active, send_only')
       .eq('user_id', user.id)
       .single();
 
-    if (existingConnection?.is_active) {
+    // An active connection blocks a new one, except a send-only connection held by a user
+    // whose role now gets the full mailbox: they may reconnect to upgrade it.
+    const upgrading = mode === 'full' && existingConnection?.send_only === true;
+    if (existingConnection?.is_active && !upgrading) {
       return new Response(
         JSON.stringify({
           error: 'Gmail already connected',
@@ -90,24 +99,15 @@ serve(async (req) => {
       );
     }
 
-    // Generate state parameter with user info (will be validated in callback)
-    // Include timestamp to prevent replay attacks
-    const stateData = {
-      user_id: user.id,
-      user_email: userEmail,
-      timestamp: Date.now(),
-      nonce: crypto.randomUUID(),
-    };
-
-    // Encode state as base64 (in production, consider encrypting this)
-    const state = btoa(JSON.stringify(stateData));
+    // HMAC-signed, 10-minute state naming this user (_shared/oauth-state.ts).
+    const state = await signState(user.id, mode);
 
     // Build Google OAuth URL
     const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     authUrl.searchParams.set('client_id', GOOGLE_CLIENT_ID);
     authUrl.searchParams.set('redirect_uri', GOOGLE_REDIRECT_URI);
     authUrl.searchParams.set('response_type', 'code');
-    authUrl.searchParams.set('scope', SCOPES);
+    authUrl.searchParams.set('scope', mode === 'send_only' ? SEND_ONLY_SCOPES : FULL_SCOPES);
     authUrl.searchParams.set('access_type', 'offline'); // Get refresh token
     authUrl.searchParams.set('prompt', 'consent'); // Always show consent to get refresh token
     authUrl.searchParams.set('state', state);
@@ -116,6 +116,7 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({
         auth_url: authUrl.toString(),
+        mode,
         message: 'Redirect user to auth_url to complete Gmail connection',
       }),
       {

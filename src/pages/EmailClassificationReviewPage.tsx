@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
+import { useAuth } from '../contexts/AuthContext';
 import { format } from 'date-fns';
 import {
   EnvelopeIcon,
@@ -77,6 +78,7 @@ interface NotBusinessModalState {
 }
 
 const EmailClassificationReviewPage: React.FC = () => {
+  const { userRole } = useAuth();
   const [emails, setEmails] = useState<EmailWithLinks[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1217,6 +1219,8 @@ const EmailClassificationReviewPage: React.FC = () => {
               <ChevronLeftIcon className="w-4 h-4 mr-1" />
               Gmail Settings
             </Link>
+            {/* Agent rules: admin only (route is AdminRoute). */}
+            {userRole === 'admin' && (
             <Link
               to="/admin/agent-rules"
               className="inline-flex items-center px-3 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
@@ -1224,6 +1228,7 @@ const EmailClassificationReviewPage: React.FC = () => {
               <SparklesIcon className="w-4 h-4 mr-2" />
               Manage Rules
             </Link>
+            )}
             <button
               onClick={() => fetchEmails()}
               disabled={loading || reclassifying}

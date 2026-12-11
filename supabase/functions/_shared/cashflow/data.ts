@@ -3,6 +3,9 @@
  * No package imports: callers pass their own supabase client.
  */
 
+import { BudgetData, loadBudgetData } from './budget.ts';
+import { todayET } from './calendar.ts';
+
 /** Stage IDs used by the cash tab (same values as CashflowDashboard). */
 export const STAGE = {
   lost: "0e318cd6-a738-400a-98af-741479585057",
@@ -75,6 +78,11 @@ export interface DealLite {
   gci: number | null;
   flat_fee_override: number | null;
   number_of_payments: number | null;
+  /** "Will it pay?" flag; null = default (in when probability >= 90). */
+  cash_plan_status?: 'in' | 'not_sure' | null;
+  cash_plan_review_note?: string | null;
+  /** Raw embed from deal_cash_plan (owner-only); flattened into the two fields above by flattenCashPlan. */
+  cash_plan?: { status: 'in' | 'not_sure' | null; review_note: string | null } | { status: 'in' | 'not_sure' | null; review_note: string | null }[] | null;
   client: { client_name: string | null } | null;
   referral_payee: { client_name: string | null } | null;
 }
@@ -83,6 +91,7 @@ export interface PaymentRow {
   id: string;
   deal_id: string | null;
   payment_name: string | null;
+  payment_sequence?: number | null;
   payment_amount: number | null;
   referral_fee_usd: number | null;
   referral_fee_paid: boolean | null;
@@ -134,7 +143,7 @@ export interface CreditFacility {
   updated_at: string | null;
 }
 
-export interface CashData {
+export interface CashData extends BudgetData {
   balances: BalanceRow[];
   balancesFetchedAt: string | null;
   /** Bank-register lines from the same QBO refresh as `balances` (empty if none yet). */
@@ -189,7 +198,20 @@ async function inChunks<T>(
 }
 
 const DEAL_SELECT =
-  "id, deal_name, stage_id, probability, fee, gci, flat_fee_override, number_of_payments, client:client_id (client_name), referral_payee:referral_payee_client_id (client_name)";
+  "id, deal_name, stage_id, probability, fee, gci, flat_fee_override, number_of_payments, cash_plan:deal_cash_plan (status, review_note), client:client_id (client_name), referral_payee:referral_payee_client_id (client_name)";
+
+/**
+ * The cash plan flag lives in deal_cash_plan, readable only by the owner (or the service key).
+ * Flatten the embed back onto the deal so the rest of the cash code reads cash_plan_status as before.
+ * Any other caller simply gets the default (no row).
+ */
+function flattenCashPlan(d: DealLite | null | undefined): void {
+  if (!d) return;
+  const cp = Array.isArray(d.cash_plan) ? d.cash_plan[0] : d.cash_plan;
+  d.cash_plan_status = cp?.status ?? null;
+  d.cash_plan_review_note = cp?.review_note ?? null;
+  delete d.cash_plan;
+}
 
 /** Any supabase-js client (browser or Deno). Kept structural so this file has no package import. */
 // deno-lint-ignore no-explicit-any
@@ -258,7 +280,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       supabase
         .from("payment")
         .select(
-          `id, deal_id, payment_name, payment_amount, referral_fee_usd, referral_fee_paid, agci,
+          `id, deal_id, payment_name, payment_sequence, payment_amount, referral_fee_usd, referral_fee_paid, agci,
                    payment_date_estimated, payment_date_source, payment_received, payment_received_date, referral_fee_planned_pay_date,
                    write_off_reason, written_off_at, qb_invoice_id, qb_invoice_number,
                    deal:deal_id (${DEAL_SELECT})`,
@@ -267,6 +289,8 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
         .order("id")
         .range(from, to) as any,
   );
+
+  for (const p of payments) flattenCashPlan(p.deal);
 
   const paymentIds = payments.map((p) => p.id);
   const splits = await inChunks(paymentIds, (chunk) =>
@@ -314,6 +338,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
         .order("id")
         .range(from, to) as any,
   );
+  openDeals.forEach(flattenCashPlan);
 
   const { data: brokers, error: brokerErr } = await supabase
     .from("broker")
@@ -381,7 +406,10 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       .map((m): [string, string] => [m.broker_id, m.qb_credit_account_id!]),
   );
 
+  const budgetData = await loadBudgetData(supabase, todayET());
+
   return {
+    ...budgetData,
     credit: (credit || []) as CreditFacility[],
     cushion,
     taxReservePct,

@@ -1238,3 +1238,25 @@ export async function fetchGmailAttachment(
     return { ok: false, reason: 'fetch_failed', detail: e?.message ?? String(e) };
   }
 }
+
+/**
+ * Create a Gmail DRAFT (never sends). Works with gmail.modify or gmail.compose.
+ * https://developers.google.com/gmail/api/reference/rest/v1/users.drafts/create
+ */
+export async function createDraft(
+  accessToken: string,
+  fromEmail: string,
+  options: SendEmailOptions
+): Promise<{ success: boolean; draftId?: string; messageId?: string; threadId?: string; error?: string }> {
+  try {
+    const raw = encodeBase64Url(buildMimeMessage(fromEmail, options));
+    const res = await gmailRequest<{ id: string; message: { id: string; threadId: string } }>(
+      '/users/me/drafts',
+      accessToken,
+      { method: 'POST', body: JSON.stringify({ message: { raw } }) }
+    );
+    return { success: true, draftId: res.id, messageId: res.message?.id, threadId: res.message?.threadId };
+  } catch (error: any) {
+    return { success: false, error: error?.message || 'Failed to create draft' };
+  }
+}

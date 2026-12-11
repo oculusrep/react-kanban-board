@@ -25,7 +25,23 @@ interface DealHeaderBarProps {
   };
   onDelete?: () => void;
   onRefresh?: () => void; // Called after handoff toggle
+  /** New deal screen: add Property and Next Payment to the summary row. */
+  showExtendedSummary?: boolean;
 }
+
+interface NextPayment {
+  payment_amount: number | null;
+  payment_date_estimated: string | null;
+}
+
+// DATE columns come back as YYYY-MM-DD; parse as a local date so Eastern
+// evenings don't show the previous day (see CLAUDE.md "Timezone").
+const formatLocalDate = (value: string | null): string => {
+  if (!value) return 'Not set';
+  const [y, m, d] = value.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return 'Not set';
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
+};
 
 interface Client {
   id: string;
@@ -37,8 +53,38 @@ interface DealStage {
   label: string;
 }
 
-const DealHeaderBar: React.FC<DealHeaderBarProps> = ({ deal, onDelete, onRefresh }) => {
+const DealHeaderBar: React.FC<DealHeaderBarProps> = ({ deal, onDelete, onRefresh, showExtendedSummary = false }) => {
   const [client, setClient] = useState<Client | null>(null);
+  const [propertyName, setPropertyName] = useState<string | null>(null);
+  const [nextPayment, setNextPayment] = useState<NextPayment | null>(null);
+  const [extendedLoaded, setExtendedLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!showExtendedSummary || !deal.id) return;
+    let cancelled = false;
+    (async () => {
+      const [propRes, payRes] = await Promise.all([
+        deal.property_id
+          ? supabase.from('property').select('property_name, address').eq('id', deal.property_id).maybeSingle()
+          : Promise.resolve({ data: null }),
+        // Next unpaid, active payment by estimated date (undated ones last).
+        supabase
+          .from('payment')
+          .select('payment_amount, payment_date_estimated')
+          .eq('deal_id', deal.id)
+          .eq('is_active', true)
+          .or('payment_received.is.null,payment_received.eq.false')
+          .order('payment_date_estimated', { ascending: true, nullsFirst: false })
+          .limit(1),
+      ]);
+      if (cancelled) return;
+      const prop = propRes.data as { property_name: string | null; address: string | null } | null;
+      setPropertyName(prop?.property_name || prop?.address || null);
+      setNextPayment(((payRes as { data: NextPayment[] | null }).data ?? [])[0] ?? null);
+      setExtendedLoaded(true);
+    })();
+    return () => { cancelled = true; };
+  }, [showExtendedSummary, deal.id, deal.property_id]);
   const [stage, setStage] = useState<DealStage | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -86,18 +132,9 @@ const DealHeaderBar: React.FC<DealHeaderBarProps> = ({ deal, onDelete, onRefresh
     }).format(amount);
   };
 
-  const formatDate = (dateString: string | null): string => {
-    if (!dateString) return 'Not set';
-    try {
-      return new Date(dateString).toLocaleDateString('en-US', {
-        month: 'numeric',
-        day: 'numeric',
-        year: 'numeric'
-      });
-    } catch {
-      return 'Invalid date';
-    }
-  };
+  // target_close_date is a DATE: parse locally (new Date('YYYY-MM-DD') is UTC
+  // midnight, which renders as the previous day in Eastern time).
+  const formatDate = formatLocalDate;
 
   const getStageColor = (stageLabel: string): string => {
     const stageColors: Record<string, string> = {
@@ -196,7 +233,7 @@ const DealHeaderBar: React.FC<DealHeaderBarProps> = ({ deal, onDelete, onRefresh
         </div>
 
         {/* Bottom Row - Deal Details */}
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-4 text-sm">
+        <div className={`grid grid-cols-2 gap-4 text-sm ${showExtendedSummary ? 'md:grid-cols-4 xl:grid-cols-8' : 'md:grid-cols-6'}`}>
           <div>
             <div className="text-slate-300 font-medium mb-1">Account Name</div>
             <div className="text-white">
@@ -250,6 +287,28 @@ const DealHeaderBar: React.FC<DealHeaderBarProps> = ({ deal, onDelete, onRefresh
               {formatCurrency(deal.fee)}
             </div>
           </div>
+
+          {showExtendedSummary && (
+            <>
+              <div className="min-w-0">
+                <div className="text-slate-300 font-medium mb-1">Property</div>
+                <div className="text-white truncate" title={propertyName || undefined}>
+                  {propertyName || (extendedLoaded ? 'No Property' : '…')}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-300 font-medium mb-1">Next Payment</div>
+                <div className="text-white">
+                  {!extendedLoaded ? '…' : nextPayment ? (
+                    <>
+                      <span className="font-semibold">{formatCurrency(nextPayment.payment_amount)}</span>
+                      <span className="text-slate-300"> · {formatLocalDate(nextPayment.payment_date_estimated)}</span>
+                    </>
+                  ) : 'None outstanding'}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

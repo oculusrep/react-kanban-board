@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { generateSiteSubmitEmailTemplate, PropertyUnitFile, DEFAULT_SITE_SUBMIT_CLOSING } from '../utils/siteSubmitEmailTemplate';
 import { ensureSharedLink } from '../utils/siteSubmitEmailFiles';
+import { supabase } from '../lib/supabaseClient';
+
+/** Always CC'd by default. The sender can still remove it. */
+const ALWAYS_CC = ['mike@oculusrep.com'];
 
 interface Contact {
   id: string;
@@ -74,7 +78,7 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
   availableFiles,
 }) => {
   const [toRecipients, setToRecipients] = useState<string[]>([]);
-  const [ccRecipients, setCcRecipients] = useState<string[]>(['mike@oculusrep.com', 'asantos@oculusrep.com']);
+  const [ccRecipients, setCcRecipients] = useState<string[]>(ALWAYS_CC);
   const [bccRecipients, setBccRecipients] = useState<string[]>([]);
   const [subject, setSubject] = useState('');
   const [customNote, setCustomNote] = useState('');
@@ -98,7 +102,7 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setToRecipients(defaultRecipients && Array.isArray(defaultRecipients) ? defaultRecipients.map(c => c.email) : []);
-      setCcRecipients(['mike@oculusrep.com', 'asantos@oculusrep.com']);
+      setCcRecipients(ALWAYS_CC);
       setBccRecipients([]);
       setSubject(defaultSubject);
       setCustomNote('');
@@ -119,6 +123,28 @@ const EmailComposerModal: React.FC<EmailComposerModalProps> = ({
       }
     }
   }, [isOpen, defaultRecipients, defaultSubject, availableFiles]);
+
+  // Team CC: Arty is added only when he's on the deal team for this site submit's deal or
+  // client (site_submit_team_cc, the deal-team visibility rule evaluated for him).
+  const teamCcSiteSubmitId = templateData?.siteSubmitId;
+  useEffect(() => {
+    if (!isOpen || !teamCcSiteSubmitId) return;
+    let cancelled = false;
+    supabase
+      .rpc('site_submit_team_cc', { p_site_submit_id: teamCcSiteSubmitId })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) {
+          console.error('site_submit_team_cc failed:', error);
+          return;
+        }
+        const extra = (data as string[] | null) ?? [];
+        if (extra.length) setCcRecipients((prev) => [...prev, ...extra.filter((e) => !prev.includes(e))]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, teamCcSiteSubmitId, defaultRecipients, defaultSubject, availableFiles]);
 
   const handleAddRecipient = (type: 'to' | 'cc' | 'bcc', email: string) => {
     const trimmedEmail = email.trim();

@@ -14,6 +14,11 @@ export interface Deal {
   // Commission fields
   commission_percent?: number | null;
   flat_fee_override?: number | null;
+  // Rent & Commission Calculator (docs/DEAL_RENT_COMMISSION_CALCULATOR.md)
+  rent_terms?: unknown;
+  rent_terms_parked?: unknown;
+  rent_schedule?: unknown;
+  rent_schedule_gross_commission?: number | null;
   bor_fee_usd?: number | null; // Broker of Record deals: flat fee Oculus keeps
   fee?: number | null;
   

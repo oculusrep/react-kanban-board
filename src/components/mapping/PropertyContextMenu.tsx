@@ -83,7 +83,7 @@ const PropertyContextMenu: React.FC<PropertyContextMenuProps> = ({
               className="w-full text-left px-3 py-2 text-sm text-blue-700 hover:bg-blue-50 hover:text-blue-800 flex items-center space-x-2 border-t border-gray-100"
             >
               <span>📝</span>
-              <span>Create Site Submit</span>
+              <span>Create Site Submit Here</span>
             </button>
           )}
 

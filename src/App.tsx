@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { ObjectWindowProvider } from "./components/windows/ObjectWindowProvider";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { IOSInstallPrompt } from "./components/IOSInstallPrompt";
 import { PWAUpdatePrompt } from "./components/PWAUpdatePrompt";
@@ -10,6 +11,7 @@ import { KnowledgeCaptureLauncher } from "./components/knowledgeCapture/Knowledg
 import AdminRoute from "./components/AdminRoute";
 import { BrokerLiteRoute, SiteSubmitDetailRoute } from "./components/BrokerLiteRoute";
 import CoachRoute from "./components/CoachRoute";
+import { PermissionRoute, homePathFor } from "./components/RouteGuards";
 import GmailRoute from "./components/GmailRoute";
 import MunicipalRoute from "./components/MunicipalRoute";
 import MapLayersRoute from "./components/MapLayersRoute";
@@ -72,6 +74,7 @@ import ProspectingDashboardPage from "./pages/ProspectingDashboardPage";
 import QuickBooksAdminPage from "./pages/QuickBooksAdminPage";
 import QuickBooksCustomerMappingPage from "./pages/QuickBooksCustomerMappingPage";
 import GmailSettingsPage from "./pages/GmailSettingsPage";
+import GmailSendOnlySettingsPage from "./pages/GmailSendOnlySettingsPage";
 import SuggestedContactsPage from "./pages/SuggestedContactsPage";
 import AgentRulesPage from "./pages/AgentRulesPage";
 import LabelRulesPage from "./pages/LabelRulesPage";
@@ -91,6 +94,8 @@ import CFODashboardPage from "./pages/CFODashboardPage";
 import BookkeeperPage from "./pages/BookkeeperPage";
 import FinanceHubPage from "./pages/FinanceHubPage";
 import OwnerCashPage from "./pages/OwnerCashPage";
+import FamilyCashPage from "./pages/FamilyCashPage";
+import CashPlanPage from "./pages/CashPlanPage";
 import OwnerRoute from "./components/OwnerRoute";
 import PortalUserManagementPage from "./pages/PortalUserManagementPage";
 import PortalEmailSettingsPage from "./pages/PortalEmailSettingsPage";
@@ -134,19 +139,8 @@ function ProtectedLayout() {
 // Smart redirect based on user role
 function RoleBasedRedirect() {
   const { userRole } = useAuth();
-
-  // Coach users go to coach dashboard
-  if (userRole === 'coach') {
-    return <Navigate to="/coach-dashboard" replace />;
-  }
-
-  // The VA (Noree) lands on her task queue (decision 2026-10-12, item 7)
-  if (userRole === 'va') {
-    return <Navigate to="/tasks/queue" replace />;
-  }
-
-  // All other users land on the map
-  return <Navigate to="/mapping" replace />;
+  // Coach → coach dashboard; VA (Noree) → task queue (decision 2026-10-12, item 7); everyone else → map.
+  return <Navigate to={homePathFor(userRole)} replace />;
 }
 
 function App() {
@@ -155,6 +149,7 @@ function App() {
       <OfflineBanner />
       <PullToRefresh />
       <IOSInstallPrompt />
+      <ObjectWindowProvider>
       <Routes>
         {/* Public route for password reset */}
         <Route path="/reset-password" element={<ResetPasswordPage />} />
@@ -173,14 +168,17 @@ function App() {
         </Route>
 
         {/* All other routes are protected */}
+        {/* Family View: read-only, no navbar; the only page a family_viewer can open. */}
+        <Route path="/family" element={<ProtectedRoute><PermissionRoute roles={['family_viewer']}><FamilyCashPage /></PermissionRoute></ProtectedRoute>} />
+
         <Route path="/" element={<ProtectedLayout />}>
           <Route index element={<RoleBasedRedirect />} />
           {/* Coach-only route */}
-          <Route path="coach-dashboard" element={<CoachDashboardPage />} />
+          <Route path="coach-dashboard" element={<PermissionRoute roles={['coach', 'va', 'broker_full']}><CoachDashboardPage /></PermissionRoute>} />
           {/* All routes below are blocked for coach users */}
           <Route path="master-pipeline" element={<CoachRoute><BrokerLiteRoute permission="can_view_master_pipeline"><KanbanBoard /></BrokerLiteRoute></CoachRoute>} />
           <Route path="starbucks-board" element={<CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><StarbucksDealBoardPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="triage" element={<CoachRoute><TriagePage /></CoachRoute>} />
+          <Route path="triage" element={<CoachRoute><PermissionRoute roles={['va']}><TriagePage /></PermissionRoute></CoachRoute>} />
           <Route path="deal-docs" element={<CoachRoute><DealDocsPage /></CoachRoute>} />
           <Route path="tasks" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TasksDashboardPage /></BrokerLiteRoute></CoachRoute>} />
           <Route path="tasks/all" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TasksPage /></BrokerLiteRoute></CoachRoute>} />
@@ -190,7 +188,7 @@ function App() {
           <Route path="oauth/consent" element={<CoachRoute><OAuthConsentPage /></CoachRoute>} />
           <Route path="settings/time-blocks" element={<CoachRoute><BlockTemplateSettingsPage /></CoachRoute>} />
           <Route path="settings/calendars" element={<CoachRoute><CalendarSettingsPage /></CoachRoute>} />
-          <Route path="payments" element={<CoachRoute><PaymentDashboardPage /></CoachRoute>} />
+          <Route path="payments" element={<CoachRoute><PermissionRoute permissions={['can_access_payments_dashboard']}><PaymentDashboardPage /></PermissionRoute></CoachRoute>} />
           <Route path="deal/new" element={<CoachRoute><DealDetailsPage /></CoachRoute>} />
           <Route path="deal/:dealId" element={<CoachRoute><DealDetailsPage /></CoachRoute>} />
           <Route path="tours" element={<CoachRoute><BrokerLiteRoute permission="can_view_tours"><ToursListPage /></BrokerLiteRoute></CoachRoute>} />
@@ -204,37 +202,37 @@ function App() {
           <Route path="contact/:contactId" element={<CoachRoute><ContactDetailsPage /></CoachRoute>} />
           <Route path="client/:clientId" element={<CoachRoute><ClientDetailsPage /></CoachRoute>} />
           <Route path="site-submit/:siteSubmitId" element={<CoachRoute><SiteSubmitDetailRoute><SiteSubmitDetailsPage /></SiteSubmitDetailRoute></CoachRoute>} />
-          <Route path="search-test" element={<CoachRoute><SearchTestPage /></CoachRoute>} />
-          <Route path="search-debug" element={<CoachRoute><SearchDebugPage /></CoachRoute>} />
+          <Route path="search-test" element={<CoachRoute><AdminRoute><SearchTestPage /></AdminRoute></CoachRoute>} />
+          <Route path="search-debug" element={<CoachRoute><AdminRoute><SearchDebugPage /></AdminRoute></CoachRoute>} />
           <Route path="notes-debug" element={<CoachRoute><NotesDebugPage /></CoachRoute>} />
           <Route path="mapping" element={<CoachRoute><MappingWorkspace /></CoachRoute>} />
-          <Route path="site-analysis" element={<CoachRoute><SiteAnalysisPage /></CoachRoute>} />
-          <Route path="mapping-old" element={<CoachRoute><MappingPage /></CoachRoute>} />
+          <Route path="site-analysis" element={<CoachRoute><PermissionRoute permissions={['can_view_site_analysis']}><SiteAnalysisPage /></PermissionRoute></CoachRoute>} />
+          <Route path="mapping-old" element={<CoachRoute><AdminRoute><MappingPage /></AdminRoute></CoachRoute>} />
           <Route path="reports" element={<CoachRoute><ReportsPage /></CoachRoute>} />
-          <Route path="reports/deal-reconciliation" element={<CoachRoute><DealReconciliationPage /></CoachRoute>} />
-          <Route path="reports/payment-reconciliation" element={<CoachRoute><PaymentReconciliationPage /></CoachRoute>} />
-          <Route path="reports/deal-compare" element={<CoachRoute><DealCompareReportPage /></CoachRoute>} />
-          <Route path="reports/deal-compare-salesforce" element={<CoachRoute><DealCompareToSalesforceReportPage /></CoachRoute>} />
-          <Route path="reports/property-data-quality" element={<CoachRoute><PropertyDataQualityReportPage /></CoachRoute>} />
-          <Route path="reports/assignments" element={<CoachRoute><BrokerLiteRoute permission="can_view_assignments"><AssignmentsReportPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="reports/site-submit-dashboard" element={<CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><SiteSubmitDashboardPage /></BrokerLiteRoute></CoachRoute>} />
+          <Route path="reports/deal-reconciliation" element={<CoachRoute><PermissionRoute permissions={['can_view_deal_reconciliation']}><DealReconciliationPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/payment-reconciliation" element={<CoachRoute><PermissionRoute permissions={['can_view_payment_reconciliation']}><PaymentReconciliationPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/deal-compare" element={<CoachRoute><PermissionRoute permissions={['can_view_deal_compare']}><DealCompareReportPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/deal-compare-salesforce" element={<CoachRoute><PermissionRoute permissions={['can_view_deal_compare_salesforce']}><DealCompareToSalesforceReportPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/property-data-quality" element={<CoachRoute><PermissionRoute permissions={['can_view_property_data_quality']}><PropertyDataQualityReportPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/assignments" element={<CoachRoute><PermissionRoute permissions={['can_view_assignments_report']}><BrokerLiteRoute permission="can_view_assignments"><AssignmentsReportPage /></BrokerLiteRoute></PermissionRoute></CoachRoute>} />
+          <Route path="reports/site-submit-dashboard" element={<CoachRoute><PermissionRoute permissions={['can_view_site_submit_dashboard']}><BrokerLiteRoute permission="can_view_site_submits"><SiteSubmitDashboardPage /></BrokerLiteRoute></PermissionRoute></CoachRoute>} />
           <Route path="reports/dropbox-sync-admin" element={<AdminRoute><DropboxSyncAdminPage /></AdminRoute>} />
-          <Route path="reports/rob-report" element={<CoachRoute><RobReportPage /></CoachRoute>} />
-          <Route path="reports/rob-report-2025" element={<CoachRoute><RobReport2025Page /></CoachRoute>} />
+          <Route path="reports/rob-report" element={<CoachRoute><PermissionRoute permissions={['can_view_rob_report']}><RobReportPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/rob-report-2025" element={<CoachRoute><PermissionRoute roles={['va', 'broker_full']} permissions={['can_view_rob_report']}><RobReport2025Page /></PermissionRoute></CoachRoute>} />
           <Route path="reports/goals" element={<AdminRoute><GoalManagementPage /></AdminRoute>} />
-          <Route path="reports/goal-dashboard" element={<CoachRoute><GoalDashboardPage /></CoachRoute>} />
+          <Route path="reports/goal-dashboard" element={<CoachRoute><PermissionRoute permissions={['can_view_goal_dashboard']}><GoalDashboardPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/cashflow-dashboard" element={<CoachRoute><CashflowDashboardPage /></CoachRoute>} />
-          <Route path="reports/arty-draw" element={<CoachRoute><ArtyDrawReportPage /></CoachRoute>} />
-          <Route path="reports/mike-is-owed" element={<CoachRoute><MikeIsOwedReportPage /></CoachRoute>} />
-          <Route path="reports/unpaid-referral-fees" element={<CoachRoute><UnpaidReferralFeesReportPage /></CoachRoute>} />
+          <Route path="reports/arty-draw" element={<CoachRoute><PermissionRoute permissions={['can_view_arty_draw_report']}><ArtyDrawReportPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/mike-is-owed" element={<CoachRoute><PermissionRoute permissions={['can_view_mike_is_owed_report']}><MikeIsOwedReportPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/unpaid-referral-fees" element={<CoachRoute><PermissionRoute permissions={['can_view_unpaid_referral_fees_report']}><UnpaidReferralFeesReportPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/starbucks-target-areas" element={<CoachRoute><StarbucksTargetAreasReportPage /></CoachRoute>} />
           <Route path="reports/starbucks-pipeline" element={<CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><StarbucksPipelineReportPage /></BrokerLiteRoute></CoachRoute>} />
           <Route path="reports/starbucks-packages" element={<CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><PackagesDashboardPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="reports/velocity-analytics" element={<CoachRoute><VelocityAnalyticsPage /></CoachRoute>} />
-          <Route path="reports/historical-velocity" element={<CoachRoute><HistoricalVelocityPage /></CoachRoute>} />
-          <Route path="reports/prospecting-scorecard" element={<CoachRoute><ProspectingScorecardPage /></CoachRoute>} />
+          <Route path="reports/velocity-analytics" element={<CoachRoute><PermissionRoute permissions={['can_view_velocity_analytics']}><VelocityAnalyticsPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/historical-velocity" element={<CoachRoute><PermissionRoute permissions={['can_view_velocity_analytics']}><HistoricalVelocityPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/prospecting-scorecard" element={<CoachRoute><PermissionRoute permissions={['can_view_prospecting_scorecard']}><ProspectingScorecardPage /></PermissionRoute></CoachRoute>} />
           <Route path="prospecting" element={<Navigate to="/hunter" replace />} />
-          <Route path="kpi-dashboard" element={<CoachRoute><KPIDashboardPage /></CoachRoute>} />
+          <Route path="kpi-dashboard" element={<CoachRoute><PermissionRoute roles={['va', 'broker_full']}><KPIDashboardPage /></PermissionRoute></CoachRoute>} />
           <Route path="admin/users" element={<AdminRoute><UserManagementPage /></AdminRoute>} />
           <Route path="admin/package-slides" element={<AdminRoute><PackageSlideSettingsPage /></AdminRoute>} />
           <Route path="admin/quickbooks" element={<AdminRoute><QuickBooksAdminPage /></AdminRoute>} />
@@ -249,6 +247,7 @@ function App() {
           <Route path="admin/bookkeeper" element={<AdminRoute><BookkeeperPage /></AdminRoute>} />
           <Route path="admin/finance" element={<AdminRoute><FinanceHubPage /></AdminRoute>} />
           <Route path="admin/owner-cash" element={<OwnerRoute><OwnerCashPage /></OwnerRoute>} />
+          <Route path="admin/cash-plan" element={<OwnerRoute><CashPlanPage /></OwnerRoute>} />
           <Route path="admin/finance/settings" element={<AdminRoute><FinanceSettingsPage /></AdminRoute>} />
           <Route path="admin/portal-users" element={<AdminRoute><PortalUserManagementPage /></AdminRoute>} />
           <Route path="admin/portal-email-settings" element={<AdminRoute><PortalEmailSettingsPage /></AdminRoute>} />
@@ -257,8 +256,10 @@ function App() {
           <Route path="admin/merchants" element={<AdminRoute><MerchantAdminPage /></AdminRoute>} />
           <Route path="admin/municipal-import" element={<MunicipalRoute><MunicipalImportPage /></MunicipalRoute>} />
           <Route path="admin/gmail" element={<GmailRoute><GmailSettingsPage /></GmailRoute>} />
-          <Route path="admin/agent-rules" element={<GmailRoute><AgentRulesPage /></GmailRoute>} />
-          <Route path="admin/label-rules" element={<GmailRoute><LabelRulesPage /></GmailRoute>} />
+          {/* broker_lite: send-only Gmail (gmail.send scope only). Admin passes PermissionRoute too. */}
+          <Route path="settings/gmail" element={<PermissionRoute roles={['broker_lite']}><GmailSendOnlySettingsPage /></PermissionRoute>} />
+          <Route path="admin/agent-rules" element={<AdminRoute><AgentRulesPage /></AdminRoute>} />
+          <Route path="admin/label-rules" element={<AdminRoute><LabelRulesPage /></AdminRoute>} />
           <Route path="admin/email-review" element={<GmailRoute><EmailClassificationReviewPage /></GmailRoute>} />
           <Route path="admin/flagged-emails" element={<GmailRoute><FlaggedEmailQueuePage /></GmailRoute>} />
           <Route path="contacts/suggested" element={<SuggestedContactsPage />} />
@@ -266,9 +267,10 @@ function App() {
           <Route path="hunter/lead/:leadId" element={<AdminRoute><HunterLeadDetailsPage /></AdminRoute>} />
           <Route path="hunter/settings" element={<AdminRoute><HunterSettingsPage /></AdminRoute>} />
           <Route path="hunter/prospecting" element={<Navigate to="/hunter" replace />} />
-          <Route path="typography-test" element={<TypographyTestPage />} />
+          <Route path="typography-test" element={<AdminRoute><TypographyTestPage /></AdminRoute>} />
         </Route>
       </Routes>
+      </ObjectWindowProvider>
       <PWAUpdatePrompt />
     </AuthProvider>
   );

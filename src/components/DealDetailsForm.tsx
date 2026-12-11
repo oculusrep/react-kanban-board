@@ -1,9 +1,11 @@
 // components/DealDetailsForm.tsx
 import { useState, useEffect, useRef, useCallback } from "react";
+import { CashPlanStatusControl } from './cashplan/CashPlanStatusControl';
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
 import { prepareInsert, prepareUpdate } from "../lib/supabaseHelpers";
 import { BOR_TRANSACTION_TYPE_ID } from "../lib/bor";
+import { fetchSelectableDealTeams } from "../lib/dealTeams";
 import { formatCurrency, formatPercent, formatIntegerPercent } from "../utils/format";
 import FormattedInput from "./FormattedInput";
 import FormattedField from "./shared/FormattedField";
@@ -25,6 +27,8 @@ import { useToast } from "../hooks/useToast";
 import Toast from "./Toast";
 import RecordMetadata from "./RecordMetadata";
 import ForecastingSection from "./deals/ForecastingSection";
+import DealRentTermsCard from "./deals/rent/DealRentTermsCard";
+import { useDealRentCalculator } from "../hooks/useDealRentCalculator";
 
 // 🔹 Stage → Default Probability map (integer percent 0..100)
 const STAGE_PROBABILITY: Record<string, number> = {
@@ -86,6 +90,16 @@ interface Deal {
   estimated_execution_date?: string | null;
   is_behind_schedule?: boolean;
   weeks_behind?: number;
+  // Rent & Commission Calculator (docs/DEAL_RENT_COMMISSION_CALCULATOR.md)
+  rent_terms?: unknown;
+  rent_terms_parked?: unknown;
+  rent_schedule?: unknown;
+  rent_schedule_gross_commission?: number | null;
+  deal_asking_lease_price?: number | null;
+  deal_rent_psf?: number | null;
+  deal_available_sqft?: number | null;
+  lease_initial_term_years?: number | null;
+  calculated_fee?: number | null;
 }
 
 interface Props {
@@ -234,7 +248,7 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
   // Lookups + prefill client/property search boxes
   useEffect(() => {
     supabase.from("deal_stage").select("id, label").then(({ data }) => data && setStageOptions(data));
-    supabase.from("deal_team").select("id, label").then(({ data }) => data && setTeamOptions(data));
+    fetchSelectableDealTeams(deal.deal_team_id).then(setTeamOptions);
     supabase.from("transaction_type").select("id, label").eq("active", true).order("sort_order").then(({ data }) => data && setTransactionTypeOptions(data));
     // Fetch updated_by user name if exists
     if (deal.updated_by_id) {
@@ -377,8 +391,35 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
     }
   };
 
+  // Rent & Commission Calculator. Commission % stays this form's field (one stored value);
+  // the calculator saves its own columns and the trigger derives deal_value and the fee.
+  const rentCalc = useDealRentCalculator(form as any, {
+    commissionPct: form.commission_percent,
+    onSaved: (row: any) => {
+      setForm((prev) => ({
+        ...prev,
+        deal_value: row.deal_value,
+        fee: row.fee,
+        calculated_fee: row.calculated_fee,
+        rent_terms: row.rent_terms,
+        rent_terms_parked: row.rent_terms_parked,
+        rent_schedule: row.rent_schedule,
+        rent_schedule_gross_commission: row.rent_schedule_gross_commission,
+        deal_asking_lease_price: row.deal_asking_lease_price,
+        deal_rent_psf: row.deal_rent_psf,
+        deal_available_sqft: row.deal_available_sqft,
+        lease_initial_term_years: row.lease_initial_term_years,
+      }));
+      onSave(row);
+    },
+  });
+  const scheduleDrivesFee = rentCalc.inUse && !!rentCalc.schedule;
+
   const calculatedFee =
-    form.flat_fee_override ?? (form.deal_value ?? 0) * ((form.commission_percent ?? 0) / 100);
+    form.flat_fee_override ??
+    (scheduleDrivesFee
+      ? rentCalc.schedule!.totals.gross_commission
+      : (form.deal_value ?? 0) * ((form.commission_percent ?? 0) / 100));
 
   // Broker of Record deals show a slimmed-down form. See docs/BOR_DEAL_FEATURE_SPEC.md
   const isBor = form.transaction_type_id === BOR_TRANSACTION_TYPE_ID;
@@ -1142,12 +1183,20 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
       <Section title="Financials" help="Set value and commission. Fee auto-calculates unless a flat fee is set.">
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <FormattedField
-              label="Deal Value"
-              type="currency"
-              value={form.deal_value}
-              onChange={(v) => updateField("deal_value", v)}
-            />
+            {scheduleDrivesFee ? (
+              <>
+                <label className="block text-form-label font-medium text-gray-700 mb-form-label-gap">Deal Value</label>
+                <div className="mt-1 p-2 bg-gray-100 rounded text-sm">{formatCurrency(rentCalc.schedule!.totals.base_rent, 2)}</div>
+                <p className="mt-1 text-xs text-gray-500">Base-term rent from Rent Terms below.</p>
+              </>
+            ) : (
+              <FormattedField
+                label="Deal Value"
+                type="currency"
+                value={form.deal_value}
+                onChange={(v) => updateField("deal_value", v)}
+              />
+            )}
             {errors.deal_value && <FieldError msg={errors.deal_value} />}
           </div>
 
@@ -1193,6 +1242,16 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
         </div>
       </Section>
 
+      {/* SECTION: Rent Terms — Rent & Commission Calculator inputs (schedule is on the Commission tab) */}
+      {!isNewDeal && form.id && (
+        <Section title="Rent Terms" help="Year-1 rent, term, options and escalation. Builds the year-by-year rent schedule on the Commission tab; its gross commission becomes the fee.">
+          <DealRentTermsCard
+            calc={rentCalc}
+            onCommissionPctChange={(v) => updateField("commission_percent", v)}
+          />
+        </Section>
+      )}
+
       {/* SECTION: Stage & Probability */}
       <Section title="Stage & Probability" help="Choosing a stage will set a default probability. You can override it.">
         <div className="grid grid-cols-2 gap-4">
@@ -1222,6 +1281,7 @@ export default function DealDetailsForm({ deal, isNewDeal = false, onSave, onVie
             />
           </div>
         </div>
+        {!isNewDeal && deal.id && <CashPlanStatusControl dealId={deal.id} probability={form.probability} />}
       </Section>
 
       {/* SECTION: Dates / Timeline */}

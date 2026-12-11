@@ -43,12 +43,15 @@ import RestaurantSlideout from '../components/mapping/slideouts/RestaurantSlideo
 import StarbucksSlideout from '../components/mapping/slideouts/StarbucksSlideout';
 import SiteSubmitSidebar from '../components/shared/SiteSubmitSidebar';
 import MapContextMenu from '../components/mapping/MapContextMenu';
+import PropertyDeleteDialog from '../components/property/PropertyDeleteDialog';
+import CreateSiteSubmitHereModal, { SiteSubmitHereTarget, SiteSubmitHereResult } from '../components/mapping/CreateSiteSubmitHereModal';
 import DemographicsAnalysisSlideout, {
   PrefilledCacheState,
 } from '../components/mapping/slideouts/DemographicsAnalysisSlideout';
 import CachedDemographicsLayer from '../components/mapping/layers/CachedDemographicsLayer';
 import CompDatabaseLayer from '../components/mapping/layers/CompDatabaseLayer';
 import CompDetailSlideout from '../components/mapping/slideouts/CompDetailSlideout';
+import ListingSlideout from '../components/listings/ListingSlideout';
 import CompContextMenu from '../components/mapping/CompContextMenu';
 import { CompProperty, compCoords } from '../lib/compTypes';
 import PropertyContextMenu from '../components/mapping/PropertyContextMenu';
@@ -82,7 +85,6 @@ import { STAGE_CATEGORIES } from '../components/mapping/SiteSubmitPin';
 import { Link, useLocation } from 'react-router-dom';
 import { supportsRightClick, isTouchDevice } from '../utils/deviceDetection';
 import { supabase } from '../lib/supabaseClient';
-import ConfirmDialog from '../components/ConfirmDialog';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import DeleteConfirmationModal from '../components/DeleteConfirmationModal';
@@ -226,7 +228,10 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   // Comp Database slideout — independent of the shared pin-details state.
   const [selectedComp, setSelectedComp] = useState<CompProperty | null>(null);
   // Comp Database: also draw comps the NNN listing intake created that await review.
-  const [showPendingComps, setShowPendingComps] = useState(false);
+  const [showPendingComps, setShowPendingComps] = useState(true);
+  // NNN listing sidebar opened over the map (review page "Show on map", ?listing=<offering id>).
+  // Its comp's pin stays highlighted; clicking another listing's pin switches the sidebar.
+  const [mapListing, setMapListing] = useState<{ listingId: string; compId: string } | null>(null);
   const [compCreateAt, setCompCreateAt] = useState<{ lat: number; lng: number } | null>(null);
   const [verifyingCompId, setVerifyingCompId] = useState<string | null>(null);
   // Placing an UNMAPPED comp by hand (Unmapped queue → Drop a pin), the comp twin of
@@ -385,6 +390,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     useState<PrefilledCacheState | null>(null);
 
   // Property context menu state
+  // "Create Site Submit Here" pop-up (map right-click or property-marker right-click)
+  const [siteSubmitHereTarget, setSiteSubmitHereTarget] = useState<SiteSubmitHereTarget | null>(null);
+
   const [propertyContextMenu, setPropertyContextMenu] = useState<{
     isVisible: boolean;
     x: number;
@@ -462,7 +470,6 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   const [suppressMapContextMenu, setSuppressMapContextMenu] = useState<boolean>(false);
 
   // Delete property state
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [propertyToDelete, setPropertyToDelete] = useState<string | null>(null);
   const { toast, showToast } = useToast();
 
@@ -981,6 +988,57 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search, mapInstance]);
 
+  // Center a comp's pin in the map area left of the right-side sidebars (default: the
+  // 480px listing sidebar; 1040 with the comp panel open beside it).
+  const focusCompPin = (comp: CompProperty, coveredPx = 480) => {
+    const c = compCoords(comp);
+    if (!mapInstance || !c) return;
+    mapInstance.panTo({ lat: c.lat, lng: c.lng });
+    if ((mapInstance.getZoom() ?? 0) < 16) mapInstance.setZoom(16);
+    mapInstance.panBy(coveredPx / 2, 0);
+  };
+  // Bumped when the comp panel saves, so the listing sidebar beside it reloads.
+  const [mapListingRefresh, setMapListingRefresh] = useState(0);
+
+  // Open one NNN listing's sidebar on the map and highlight its pin.
+  const openListingOnMap = async (listingId: string) => {
+    const { data: om, error } = await supabase
+      .from('operating_memorandum').select('id, comp_property_id').eq('id', listingId).maybeSingle();
+    if (error || !om) { showToast('That listing no longer exists', { type: 'error' }); return; }
+    const { data: comp } = await supabase.from('comp_property').select('*').eq('id', om.comp_property_id).maybeSingle();
+    if (!layerState.comp_database?.isVisible) toggleLayer('comp_database');
+    if ((comp as CompProperty | null)?.review_status === 'pending_review') setShowPendingComps(true);
+    setSelectedComp(null);
+    setCompCreateAt(null);
+    setMapListing({ listingId: om.id, compId: om.comp_property_id });
+    if (comp && compCoords(comp as CompProperty)) focusCompPin(comp as CompProperty);
+    else showToast('This listing has no map location yet', { type: 'info' });
+  };
+
+  // /mapping?listing=<offering id>: consumed so a refresh doesn't re-pan.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const listingId = params.get('listing');
+    if (!listingId || !mapInstance) return;
+    params.delete('listing');
+    window.history.replaceState({}, '', `${location.pathname}${params.toString() ? '?' + params.toString() : ''}`);
+    openListingOnMap(listingId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search, mapInstance]);
+
+  // A comp pin click while the listing sidebar is open: a pin with an offering switches the
+  // sidebar to that listing (review pin by pin); any other pin opens the comp as usual.
+  const handleCompPinClick = async (comp: CompProperty & { om_count?: number }) => {
+    if (mapListing && (comp.om_count ?? 0) > 0) {
+      const { data } = await supabase
+        .from('operating_memorandum').select('id').eq('comp_property_id', comp.id)
+        .order('first_seen_at', { ascending: false }).limit(1).maybeSingle();
+      if (data) { setMapListing({ listingId: data.id, compId: comp.id }); return; }
+    }
+    setCompCreateAt(null);
+    setSelectedComp(comp);
+  };
+
   // Handle property centering from URL parameter (without verify mode)
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -1460,39 +1518,6 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   };
 
   // Handle creating site submit from property context menu (right-click)
-  const handleCreateSiteSubmitFromContextMenu = async (propertyId: string) => {
-    console.log('📋 Creating new site submit from context menu for property:', propertyId);
-
-    // First, open the property slideout
-    try {
-      const { data: property, error } = await supabase
-        .from('property')
-        .select(`
-          *,
-          property_record_type (*)
-        `)
-        .eq('id', propertyId)
-        .single();
-
-      if (error) throw error;
-
-      // Set initial tab first (before opening slideout)
-      setPinDetailsInitialTab('submits');
-
-      // Then open property slideout
-      setSelectedPinData(property);
-      setSelectedPinType('property');
-      setIsPinDetailsOpen(true);
-
-      // Small delay to ensure slideout is open before triggering create
-      setTimeout(() => {
-        handleCreateSiteSubmitForProperty(propertyId);
-      }, 150);
-    } catch (err) {
-      console.error('Error opening property for site submit creation:', err);
-    }
-  };
-
   // Center map on property pin without changing zoom level
   const handleCenterOnPin = (lat: number, lng: number) => {
     if (mapInstance) {
@@ -1537,6 +1562,32 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     if (contextMenu.coordinates) {
       openPropertyCreationModal(contextMenu.coordinates.lat, contextMenu.coordinates.lng);
     }
+  };
+
+  const handleContextMenuCreateSiteSubmit = () => {
+    if (contextMenu.coordinates) setSiteSubmitHereTarget({ coordinates: contextMenu.coordinates });
+  };
+
+  const handlePropertyContextMenuCreateSiteSubmit = () => {
+    const p = propertyContextMenu.property;
+    if (!p) return;
+    const lat = p.verified_latitude ?? p.latitude;
+    const lng = p.verified_longitude ?? p.longitude;
+    setSiteSubmitHereTarget({
+      coordinates: { lat: Number(lat), lng: Number(lng) },
+      property: { id: p.id, property_name: p.property_name ?? null, address: p.address ?? null, city: p.city ?? null, state: p.state ?? null },
+    });
+  };
+
+  const handleSiteSubmitHereCreated = (r: SiteSubmitHereResult) => {
+    setSiteSubmitHereTarget(null);
+    if (r.property_created) {
+      setRecentlyCreatedPropertyIds(prev => new Set([...prev, r.property_id]));
+      refreshLayer('properties');
+    }
+    if (!layerState.site_submits?.isVisible) toggleLayer('site_submits');
+    refreshLayer('site_submits');
+    handleViewSiteSubmitDetails({ id: r.site_submit_id });
   };
 
   const handleContextMenuClose = () => {
@@ -2202,58 +2253,13 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   };
 
   // Handle property deletion
-  const handleDeleteProperty = async (propertyId: string) => {
-    console.log('🗑️ Delete property requested:', propertyId);
-
-    try {
-      // Check for related deals
-      const { data: relatedDeals, error: dealsError } = await supabase
-        .from('deal')
-        .select('id, deal_name')
-        .eq('property_id', propertyId);
-
-      if (dealsError) throw dealsError;
-
-      // Check for related site submits
-      const { data: relatedSiteSubmits, error: siteSubmitsError } = await supabase
-        .from('site_submit')
-        .select('id, loi_date, year_1_rent')
-        .eq('property_id', propertyId);
-
-      if (siteSubmitsError) throw siteSubmitsError;
-
-      // Show warnings if there are related records
-      if (relatedDeals && relatedDeals.length > 0) {
-        const dealNames = relatedDeals.map(d => d.deal_name || 'Unnamed Deal').join(', ');
-        const confirmed = window.confirm(
-          `Warning: This property is attached to ${relatedDeals.length} deal(s):\n\n${dealNames}\n\nDeleting this property will remove the property reference from these deals. Do you want to continue?`
-        );
-        if (!confirmed) return;
-      }
-
-      if (relatedSiteSubmits && relatedSiteSubmits.length > 0) {
-        const siteSubmitInfo = relatedSiteSubmits
-          .map((s, idx) => `${idx + 1}. Site Submit (${s.loi_date || 'No LOI date'})`)
-          .join('\n');
-        const confirmed = window.confirm(
-          `Warning: This property is attached to ${relatedSiteSubmits.length} site submit(s):\n\n${siteSubmitInfo}\n\nDeleting this property will remove the property reference from these site submits. Do you want to continue?`
-        );
-        if (!confirmed) return;
-      }
-
-      // If no related records or user confirmed, show final delete confirmation
-      setPropertyToDelete(propertyId);
-      setShowDeleteConfirm(true);
-    } catch (error) {
-      console.error('Error checking related records:', error);
-      showToast(`Error checking related records: ${error instanceof Error ? error.message : 'Unknown error'}`, { type: 'error' });
-    }
+  // Opens PropertyDeleteDialog, which lists what is linked and asks to confirm / override.
+  const handleDeleteProperty = (propertyId: string) => {
+    setPropertyToDelete(propertyId);
   };
 
   const confirmDeleteProperty = async () => {
     if (!propertyToDelete) return;
-
-    setShowDeleteConfirm(false);
 
     try {
       console.log('🗑️ Deleting property:', propertyToDelete);
@@ -3502,7 +3508,7 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
                               onChange={(e) => setShowPendingComps(e.target.checked)}
                             />
                             Show pending NNN listings
-                            <span className="text-gray-400">(hollow pins ·{' '}
+                            <span className="text-gray-400">(terracotta pins ·{' '}
                               <Link to="/listings/review" className="underline">review</Link>)
                             </span>
                           </label>
@@ -4040,9 +4046,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               map={mapInstance}
               isVisible={canAccess('can_view_layer_comp_database') && (layerState.comp_database?.isVisible || false)}
               showPending={showPendingComps}
-              selectedCompId={selectedComp?.id ?? null}
+              selectedCompId={selectedComp?.id ?? mapListing?.compId ?? null}
               verifyingCompId={verifyingCompId}
-              onPinClick={(comp) => { setCompCreateAt(null); setSelectedComp(comp); }}
+              onPinClick={handleCompPinClick}
               onPinRightClick={(comp, x, y) => setCompContextMenu({ isVisible: true, x, y, comp })}
               onLocationVerified={async (compId, lat, lng) => {
                 try {
@@ -4208,6 +4214,7 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               isVisible={contextMenu.isVisible}
               coordinates={contextMenu.coordinates}
               onCreateProperty={handleContextMenuCreateProperty}
+              onCreateSiteSubmit={handleContextMenuCreateSiteSubmit}
               onCreateComp={handleContextMenuCreateComp}
               onCreateMunicipalProject={() => {
                 if (!contextMenu.coordinates) return;
@@ -4295,8 +4302,15 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               property={propertyContextMenu.property}
               onVerifyLocation={handleVerifyLocation}
               onDeleteProperty={handleDeleteProperty}
-              onCreateSiteSubmit={canSeeAnySiteSubmits ? handleCreateSiteSubmitFromContextMenu : undefined}
+              onCreateSiteSubmit={handlePropertyContextMenuCreateSiteSubmit}
               onClose={handlePropertyContextMenuClose}
+            />
+
+            <CreateSiteSubmitHereModal
+              target={siteSubmitHereTarget}
+              mapClient={selectedClient ?? null}
+              onClose={() => setSiteSubmitHereTarget(null)}
+              onCreated={handleSiteSubmitHereCreated}
             />
 
             {/* Site Submit Context Menu for Right-Click on Site Submits */}
@@ -4654,10 +4668,33 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
           comp={selectedComp}
           createAt={compCreateAt}
           topOffset={showPropertySearch ? 45 : 0}
+          rightOffset={mapListing ? 480 : 0}
           onClose={() => { setSelectedComp(null); setCompCreateAt(null); }}
-          onSaved={() => { refreshLayer('comp_database'); setCompUnplacedRefreshToken((n) => n + 1); }}
+          onSaved={() => { refreshLayer('comp_database'); setCompUnplacedRefreshToken((n) => n + 1); setMapListingRefresh((n) => n + 1); }}
           onStartDroppingPin={startCompPinDrop}
           isDroppingPin={!!selectedComp && pinDropCompId === selectedComp.id}
+        />
+      )}
+
+      {mapListing && (
+        <ListingSlideout
+          key={`${mapListing.listingId}:${mapListingRefresh}`}
+          listingId={mapListing.listingId}
+          topOffset={showPropertySearch ? 45 : 0}
+          onClose={() => setMapListing(null)}
+          onChanged={() => refreshLayer('comp_database')}
+          onOpenComp={async (compId) => {
+            const { data } = await supabase.from('comp_property').select('*').eq('id', compId).maybeSingle();
+            if (data) {
+              setCompCreateAt(null);
+              setSelectedComp(data as CompProperty);
+              // The comp panel opens beside the listing sidebar; keep the pin in view.
+              focusCompPin(data as CompProperty, 1040);
+            }
+          }}
+          onShowOnMap={(l) => {
+            if (l.lat != null && l.lng != null) focusCompPin({ latitude: l.lat, longitude: l.lng, verified_latitude: null, verified_longitude: null } as CompProperty);
+          }}
         />
       )}
 
@@ -4925,18 +4962,11 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
         visible={toast.visible}
       />
 
-      {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={showDeleteConfirm}
-        title="Delete Property"
-        message="Are you sure you want to permanently delete this property? This will also delete all associated property contacts, property units, activities, and notes. This action cannot be undone."
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
+      {/* Delete Property: lists linked records, Override for admin/broker_full */}
+      <PropertyDeleteDialog
+        propertyId={propertyToDelete}
+        onCancel={() => setPropertyToDelete(null)}
         onConfirm={confirmDeleteProperty}
-        onCancel={() => {
-          setShowDeleteConfirm(false);
-          setPropertyToDelete(null);
-        }}
       />
 
       {/* Delete Site Submit Confirmation Modal */}

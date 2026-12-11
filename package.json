@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "test:tours": "node scripts/run-tour-tests.mjs",
+    "test:deals": "node scripts/run-node-tests.mjs deals",
     "preview": "vite preview",
     "schema": "npx supabase gen types typescript --project-id rqbvcvwbziilnycqtmnc > database-schema.ts",
     "dropbox:auth": "node scripts/getDropboxRefreshToken.js",

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, Fragment } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
+import { CopyBudgetYearModal } from '../components/budget/CopyBudgetYearModal';
 import { useAuth } from "../contexts/AuthContext";
 import {
   ArrowLeft,
@@ -110,6 +111,8 @@ export default function BudgetManagePage() {
   const [viewMode, setViewMode] = useState<ViewMode>('monthly');
   const [showActuals, setShowActuals] = useState(true);
   const [showAllAccounts, setShowAllAccounts] = useState(false);
+  const [showCopyYear, setShowCopyYear] = useState(false);
+  const [copiedToYear, setCopiedToYear] = useState<number | null>(null);
 
   // Collapsed sections
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
@@ -566,6 +569,17 @@ export default function BudgetManagePage() {
                 ))}
               </select>
             </div>
+
+            {/* Copy this year's budget into the next year (preview, then confirm) */}
+            <button
+              onClick={() => setShowCopyYear(true)}
+              disabled={hasChanges}
+              title={hasChanges ? 'Save your changes first' : undefined}
+              className="px-3 py-2 rounded-lg text-sm disabled:opacity-50"
+              style={{ border: '1px solid #4A6B94', color: '#4A6B94' }}
+            >
+              Copy {budgetYear} → {budgetYear + 1}
+            </button>
 
             {/* View Mode Toggle */}
             <div className="flex items-center border rounded-lg overflow-hidden">
@@ -1220,6 +1234,19 @@ export default function BudgetManagePage() {
           </>
         )}
       </div>
+      {showCopyYear && (
+        <CopyBudgetYearModal
+          fromYear={budgetYear}
+          onCopied={(y) => setCopiedToYear(y)}
+          onClose={() => {
+            setShowCopyYear(false);
+            if (copiedToYear) {
+              setBudgetYear(copiedToYear);
+              setCopiedToYear(null);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

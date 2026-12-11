@@ -1080,6 +1080,7 @@ export async function sendCommissionPaymentEmail(
   const { data: connection, error: connError } = await supabase
     .from('gmail_connection')
     .select('*')
+    .eq('send_only', false)
     .eq('user_id', userId)
     .eq('is_active', true)
     .single();

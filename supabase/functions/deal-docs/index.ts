@@ -23,7 +23,7 @@
  * Auth: service (X-Cron-Secret / service-role) or an internal OVIS user.
  */
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { type Caller, authorizeCaller, canSeeDeal, denyAdminOnly, denyDeal, isUnscoped } from '../_shared/caller-auth.ts';
 import { folderExists, listFilesRecursive, listOpportunityFolders, OPPORTUNITIES_ROOT, temporaryLink, withinOpportunities } from '../_shared/deal-docs/dropbox.ts';
 import { type CriticalDateRow, extractDeal, type ExtractResult } from '../_shared/deal-docs/extract.ts';
 import { DEAL_DOCS_MODEL } from '../_shared/deal-docs/model.ts';
@@ -56,6 +56,16 @@ Deno.serve(async (req: Request) => {
   let body: any;
   try { body = await req.json(); } catch { return json({ error: 'invalid_json' }, 400); }
   const actedBy = caller.kind === 'internal_user' ? caller.authUserId : null;
+
+  // Deal-team scope (docs/SECURITY_DEAL_TEAM_SCOPING_2026_12.md): a scoped caller
+  // may only name a deal on their teams; batch runs across deals, so unscoped only.
+  if (body.action === 'batch' && !isUnscoped(caller)) return denyAdminOnly(CORS);
+  if (body.action !== 'link' && body.action !== 'batch' && !canSeeDeal(caller, body.deal_id)) {
+    return denyDeal(CORS);
+  }
+  if (body.action === 'link' && !isUnscoped(caller) && !(await pathInVisibleDealFolder(db, caller, body.path))) {
+    return json({ error: 'path_outside_deal_folders' }, 400);
+  }
 
   try {
     switch (body.action) {
@@ -96,6 +106,21 @@ Deno.serve(async (req: Request) => {
 });
 
 // ---------------------------------------------------------------------------
+
+/** For a scoped caller: is this Dropbox path inside the folder of a deal they can see? */
+async function pathInVisibleDealFolder(db: SupabaseClient, caller: Caller, path: unknown): Promise<boolean> {
+  if (typeof path !== 'string' || caller.kind !== 'internal_user' || caller.dealScope === null) return false;
+  const ids = [...caller.dealScope];
+  if (ids.length === 0) return false;
+  const { data, error } = await db.from('dropbox_mapping').select('dropbox_folder_path')
+    .eq('entity_type', 'deal').in('entity_id', ids);
+  if (error) throw new Error(`dropbox_mapping lookup failed: ${error.message}`);
+  const p = path.toLowerCase();
+  return ((data ?? []) as { dropbox_folder_path: string | null }[]).some((r) => {
+    const folder = String(r.dropbox_folder_path ?? '').toLowerCase().replace(/\/+$/, '');
+    return folder.length > 0 && p.startsWith(folder + '/');
+  });
+}
 
 async function loadDeal(db: SupabaseClient, dealId: string) {
   if (!dealId || !/^[0-9a-f-]{36}$/i.test(dealId)) throw new Error('deal_id required');

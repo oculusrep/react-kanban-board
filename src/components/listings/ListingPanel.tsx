@@ -18,6 +18,8 @@ interface ListingPanelProps {
   listingId: string;
   onChanged?: () => void;
   onOpenComp?: (compPropertyId: string) => void;
+  /** "Show on map": the review page opens the map with this listing; the map re-centers its pin. */
+  onShowOnMap?: (listing: ListingFacts) => void;
 }
 
 type Form = null | 'price' | 'close';
@@ -121,7 +123,7 @@ function CloseForm({ busy, onSubmit, onCancel }: {
   );
 }
 
-export function ListingPanel({ listingId, onChanged, onOpenComp }: ListingPanelProps) {
+export function ListingPanel({ listingId, onChanged, onOpenComp, onShowOnMap }: ListingPanelProps) {
   const [l, setL] = useState<ListingFacts | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -356,6 +358,9 @@ export function ListingPanel({ listingId, onChanged, onOpenComp }: ListingPanelP
 
       <div className="p-4 border-t border-gray-200 flex-shrink-0 flex items-center gap-3">
         <button onClick={() => onOpenComp?.(l.comp_property_id)} className={btnPrimary}>Open comp</button>
+        {onShowOnMap && l.lat != null && (
+          <button onClick={() => onShowOnMap(l)} className={btnSecondary}>Show on map</button>
+        )}
         <span className="text-xs text-gray-500">Diligence (rent, increases, options, dates, APN, OM PDF) goes on the comp.</span>
       </div>
     </div>

@@ -731,7 +731,9 @@ export const KnowledgeCaptureLauncher: React.FC = () => {
   // Internal users only — the same gate the edge function enforces. Portal and
   // coach users share this layout, so without it they'd see a button that 403s.
   const isInternal = isInternalRole(userRole, isPortalUser);
-  if (!isInternal) return null;
+  // broker_lite can't read Intel (RLS since 20261210070026), so filing would
+  // fail on the read-back: don't offer it.
+  if (!isInternal || userRole === 'broker_lite') return null;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

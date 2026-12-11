@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { fetchSelectableDealTeams } from '../lib/dealTeams';
 import { supabase } from '../lib/supabaseClient';
 import { prepareInsert, prepareUpdate } from '../lib/supabaseHelpers';
 import DatePicker from 'react-datepicker';
@@ -175,10 +176,8 @@ export default function ConvertSiteSubmitToDealModal({
       }
 
       // Fetch deal teams
-      const { data: dealTeams } = await supabase
-        .from('deal_team')
-        .select('id, label')
-        .order('label');
+      // broker_lite sees only the teams they are on (the deal INSERT policy allows no others)
+      const dealTeams = await fetchSelectableDealTeams();
 
       if (dealTeams) {
         setDealTeamOptions(dealTeams);
@@ -247,6 +246,10 @@ export default function ConvertSiteSubmitToDealModal({
   const validateForm = (): boolean => {
     if (!dealName.trim()) {
       setError('Please enter a deal name');
+      return false;
+    }
+    if (dealTeamId && dealTeamOptions.length && !dealTeamOptions.some(t => t.id === dealTeamId)) {
+      setError('Pick a deal team you are on');
       return false;
     }
 

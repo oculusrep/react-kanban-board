@@ -33,7 +33,7 @@ import {
   listLabels,
   getGmailProfile,
 } from '../_shared/gmail.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, denyAdminOnly, isAdminCaller } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -88,6 +88,8 @@ serve(async (req) => {
 
   const caller = await authorizeCaller(req, { allowService: true, allowInternalUser: true }, corsHeaders);
   if (caller instanceof Response) return caller;
+  // Mailbox maintenance across every connected mailbox: cron/service or admin only.
+  if (!isAdminCaller(caller)) return denyAdminOnly(corsHeaders);
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL')!,
@@ -98,7 +100,7 @@ serve(async (req) => {
 
   try {
     const { data: connections, error } = await supabase
-      .from('gmail_connection').select('*').eq('is_active', true);
+      .from('gmail_connection').select('*').eq('send_only', false).eq('is_active', true);
     if (error) throw new Error(`connections: ${error.message}`);
 
     // The canary's own label changes must never reach the correction set. This

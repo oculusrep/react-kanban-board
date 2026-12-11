@@ -10,6 +10,7 @@ import {
   SIGNED_STAGE_NAMES,
   STAGE_DISPLAY_NAMES,
   STAGE_TAB_ORDER,
+  PipelineColumnLayout,
 } from './pipelineConfig';
 import SiteSubmitSidebar from '../shared/SiteSubmitSidebar';
 import {
@@ -61,6 +62,8 @@ export interface ClientPipelineBoardProps {
   initialSidebarTab?: 'data' | 'chat' | 'files' | 'contacts';
   /** Portal REM filter: a contact id, REM_UNASSIGNED, or null = all. */
   realEstateManagerId?: string | null;
+  /** 'purchase' swaps the lease columns for Acres + Asking Purchase Price. Defaults to 'lease'. */
+  columnLayout?: PipelineColumnLayout;
 }
 
 export default function ClientPipelineBoard({
@@ -82,14 +85,70 @@ export default function ClientPipelineBoard({
   siteSubmitSidebarRightOffset = 0,
   initialSidebarTab,
   realEstateManagerId = null,
+  columnLayout = 'lease',
 }: ClientPipelineBoardProps) {
+  const isPurchase = columnLayout === 'purchase';
   const { user } = useAuth();
+  // Bumped after synopsis generation so the table refetches.
+  const [localRefresh, setLocalRefresh] = useState(0);
   const { siteSubmits, stages, loading, error, applyStatusChange } = useClientPipelineData({
     clientIds,
     visibleStageNames,
-    refreshTrigger,
+    refreshTrigger: (refreshTrigger ?? 0) + localRefresh,
     realEstateManagerId,
   });
+
+  // Portal synopsis (purchase layout). Broker edits win locally until the next refetch.
+  const [synopsisEdits, setSynopsisEdits] = useState<Map<string, string | null>>(new Map());
+  const [editingSynopsisId, setEditingSynopsisId] = useState<string | null>(null);
+  const [synopsisDraft, setSynopsisDraft] = useState('');
+  const [synopsisBusy, setSynopsisBusy] = useState(false);
+  const [synopsisMessage, setSynopsisMessage] = useState<string | null>(null);
+  const synopsisOf = (ss: PipelineSiteSubmit) =>
+    synopsisEdits.has(ss.id) ? synopsisEdits.get(ss.id)! : ss.portal_synopsis;
+
+  const saveSynopsis = async (ss: PipelineSiteSubmit) => {
+    const next = synopsisDraft.trim() || null;
+    setEditingSynopsisId(null);
+    if (next === (synopsisOf(ss) ?? null)) return;
+    const prev = synopsisOf(ss);
+    setSynopsisEdits((m) => new Map(m).set(ss.id, next));
+    const { error: saveError } = await supabase
+      .from('site_submit')
+      .update({
+        portal_synopsis: next,
+        portal_synopsis_source: next ? 'manual' : null,
+        portal_synopsis_updated_at: new Date().toISOString(),
+      })
+      .eq('id', ss.id);
+    if (saveError) {
+      setSynopsisEdits((m) => new Map(m).set(ss.id, prev));
+      setSynopsisMessage(`Couldn't save synopsis: ${saveError.message}`);
+    }
+  };
+
+  const generateSynopses = async () => {
+    if (clientIds.length !== 1) return;
+    setSynopsisBusy(true);
+    setSynopsisMessage(null);
+    try {
+      const { data, error: fnError } = await supabase.functions.invoke('portal-synopsis', {
+        body: { client_id: clientIds[0] },
+      });
+      if (fnError) throw fnError;
+      const errs = data?.errors?.length ?? 0;
+      setSynopsisMessage(
+        `Synopses: ${data?.written ?? 0} written, ${data?.skipped_manual ?? 0} kept (edited by hand)` +
+          (errs ? `, ${errs} failed` : '')
+      );
+      setSynopsisEdits(new Map());
+      setLocalRefresh((n) => n + 1);
+    } catch (e: any) {
+      setSynopsisMessage(`Couldn't generate synopses: ${e?.message ?? 'unknown error'}`);
+    } finally {
+      setSynopsisBusy(false);
+    }
+  };
 
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [initialStageApplied, setInitialStageApplied] = useState(false);
@@ -333,6 +392,11 @@ export default function ClientPipelineBoard({
     return ss.property?.all_in_rent ?? null;
   };
 
+  // Site submit's own value first; property value as fallback for older rows.
+  const getAcres = (ss: PipelineSiteSubmit) => ss.acres ?? ss.property?.acres ?? null;
+  const getPurchasePrice = (ss: PipelineSiteSubmit) =>
+    ss.asking_purchase_price ?? ss.property?.asking_purchase_price ?? null;
+
   const sortedSubmits = [...filteredSubmits].sort((a, b) => {
     let aVal: any = '';
     let bVal: any = '';
@@ -369,6 +433,14 @@ export default function ClientPipelineBoard({
         aVal = a.ti || 0;
         bVal = b.ti || 0;
         break;
+      case 'acres':
+        aVal = getAcres(a) || 0;
+        bVal = getAcres(b) || 0;
+        break;
+      case 'asking_purchase_price':
+        aVal = getPurchasePrice(a) || 0;
+        bVal = getPurchasePrice(b) || 0;
+        break;
       case 'status':
         aVal = a.submit_stage?.name || '';
         bVal = b.submit_stage?.name || '';
@@ -401,6 +473,16 @@ export default function ClientPipelineBoard({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
+  };
+
+  const formatWholeCurrency = (value: number | null) => {
+    if (value === null || value === undefined) return '-';
+    return value.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  };
+
+  const formatAcres = (value: number | null) => {
+    if (value === null || value === undefined) return '-';
+    return `${Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })} ac`;
   };
 
   const formatNumber = (value: number | null) => {
@@ -623,6 +705,23 @@ export default function ClientPipelineBoard({
 
           <div className="flex-1" />
 
+          {isPurchase && isEditable && clientIds.length === 1 && (
+            <div className="flex items-center gap-2">
+              {synopsisMessage && (
+                <span className="text-xs" style={{ color: '#4A6B94' }}>{synopsisMessage}</span>
+              )}
+              <button
+                onClick={generateSynopses}
+                disabled={synopsisBusy}
+                title="AI-write the Synopsis column from client-visible chat and open tasks. Synopses you edited by hand are kept."
+                className="px-3 py-2 text-sm font-medium rounded-md whitespace-nowrap border disabled:opacity-60"
+                style={{ borderColor: '#8FA9C8', color: '#002147', backgroundColor: '#FFFFFF' }}
+              >
+                {synopsisBusy ? 'Writing synopses…' : 'Regenerate Synopses'}
+              </button>
+            </div>
+          )}
+
           {showRem && (
             <div className="flex items-center gap-2">
               {remError && <span className="text-xs" style={{ color: '#A27B5C' }}>{remError}</span>}
@@ -712,14 +811,23 @@ export default function ClientPipelineBoard({
               <tr>
                 <SortHeader column="property_name" label="Property Name" />
                 <SortHeader column="address" label="Address" />
-                <SortHeader column="available_sqft" label="Avail. Sqft" />
-                <SortHeader column="rent_psf" label="Rent PSF" />
-                <SortHeader column="nnn_psf" label="NNN PSF" />
-                <SortHeader column="all_in_rent" label="All-in Rent" />
-                <SortHeader column="year_1_rent" label="Year 1 Rent" />
-                <SortHeader column="ti" label="TI" />
+                {isPurchase ? (
+                  <>
+                    <SortHeader column="acres" label="Acres" />
+                    <SortHeader column="asking_purchase_price" label="Asking Purchase Price" />
+                  </>
+                ) : (
+                  <>
+                    <SortHeader column="available_sqft" label="Avail. Sqft" />
+                    <SortHeader column="rent_psf" label="Rent PSF" />
+                    <SortHeader column="nnn_psf" label="NNN PSF" />
+                    <SortHeader column="all_in_rent" label="All-in Rent" />
+                    <SortHeader column="year_1_rent" label="Year 1 Rent" />
+                    <SortHeader column="ti" label="TI" />
+                  </>
+                )}
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Notes
+                  {isPurchase ? 'Synopsis' : 'Notes'}
                 </th>
                 <SortHeader column="status" label="Status" />
                 {showRem && (
@@ -784,6 +892,17 @@ export default function ClientPipelineBoard({
                         </div>
                       )}
                     </td>
+                    {isPurchase ? (
+                      <>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
+                          {formatAcres(getAcres(ss))}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm" style={{ color: '#4A6B94' }}>
+                          {formatWholeCurrency(getPurchasePrice(ss))}
+                        </td>
+                      </>
+                    ) : (
+                    <>
                     <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
                       {formatNumber(getSqft(ss))}
                     </td>
@@ -802,11 +921,52 @@ export default function ClientPipelineBoard({
                     <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">
                       {formatCurrency(ss.ti)}
                     </td>
+                    </>
+                    )}
+                    {isPurchase ? (
+                      <td
+                        className="px-4 py-3 min-w-[280px] max-w-md"
+                        onClick={(e) => {
+                          if (!isEditable) return;
+                          e.stopPropagation();
+                          if (editingSynopsisId !== ss.id) {
+                            setEditingSynopsisId(ss.id);
+                            setSynopsisDraft(synopsisOf(ss) ?? '');
+                          }
+                        }}
+                        title={isEditable ? 'Click to edit (visible to the client)' : undefined}
+                      >
+                        {editingSynopsisId === ss.id ? (
+                          <textarea
+                            autoFocus
+                            value={synopsisDraft}
+                            onChange={(e) => setSynopsisDraft(e.target.value)}
+                            onBlur={() => saveSynopsis(ss)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                saveSynopsis(ss);
+                              } else if (e.key === 'Escape') {
+                                setEditingSynopsisId(null);
+                              }
+                            }}
+                            rows={3}
+                            className="w-full text-sm border rounded px-2 py-1"
+                            style={{ borderColor: '#8FA9C8', color: '#002147' }}
+                          />
+                        ) : (
+                          <div className="text-sm text-gray-600 line-clamp-2" title={synopsisOf(ss) || ''}>
+                            {synopsisOf(ss) || '-'}
+                          </div>
+                        )}
+                      </td>
+                    ) : (
                     <td className="px-4 py-3 max-w-xs">
                       <div className="text-sm text-gray-600 truncate" title={ss.notes || ''}>
                         {ss.notes || '-'}
                       </div>
                     </td>
+                    )}
                     <td className="px-4 py-3 whitespace-nowrap">
                       <StatusBadgeDropdown
                         currentStageId={ss.submit_stage_id}

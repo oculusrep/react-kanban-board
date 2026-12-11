@@ -150,7 +150,9 @@ export type CashEventKind =
   | 'split_owed'     // received payment, broker split not yet marked paid
   | 'split_bill'     // OVIS broker-split Bill still open in QBO
   | 'commission'     // expected commission (probability ≥ threshold), net of referral + other brokers
-  | 'tax';           // tax reserve payment (placeholder %)
+  | 'tax'            // tax reserve payment (placeholder %)
+  | 'budget'         // business budget line(s) for a category-month (account_budget)
+  | 'payroll';       // Mike's W-2 payroll + employer taxes, 401k match
 
 export interface CashEvent {
   date: string;

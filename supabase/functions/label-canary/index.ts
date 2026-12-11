@@ -38,7 +38,7 @@ import {
   sendEmail,
   modifyMessageLabels,
 } from '../_shared/gmail.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, denyAdminOnly, isAdminCaller } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -81,6 +81,8 @@ serve(async (req) => {
 
   const caller = await authorizeCaller(req, { allowService: true, allowInternalUser: true }, corsHeaders);
   if (caller instanceof Response) return caller;
+  // Mailbox maintenance across every connected mailbox: cron/service or admin only.
+  if (!isAdminCaller(caller)) return denyAdminOnly(corsHeaders);
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL')!,
@@ -104,7 +106,7 @@ serve(async (req) => {
   // ------------------------------------------------------------------
   if (init) {
     const { data: conns } = await supabase.from('gmail_connection')
-      .select('*').eq('is_active', true).eq('google_email', initMailbox ?? '').limit(1);
+      .select('*').eq('send_only', false).eq('is_active', true).eq('google_email', initMailbox ?? '').limit(1);
     const connection = conns?.[0] as GmailConnection | undefined;
     if (!connection) {
       return new Response(JSON.stringify({ success: false, error: 'mailbox not found' }), {
@@ -190,7 +192,7 @@ serve(async (req) => {
 
     for (const canary of (canaries ?? []) as CanaryRow[]) {
       const { data: connRows } = await supabase
-        .from('gmail_connection').select('*').eq('id', canary.gmail_connection_id).limit(1);
+        .from('gmail_connection').select('*').eq('send_only', false).eq('id', canary.gmail_connection_id).limit(1);
       const connection = connRows?.[0] as GmailConnection | undefined;
       if (!connection) {
         await fail(canary, 'connection_missing', `gmail_connection ${canary.gmail_connection_id} not found`);

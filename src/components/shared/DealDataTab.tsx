@@ -36,6 +36,8 @@ interface DealDataTabProps {
   dealId: string;
   isEditable: boolean;
   onUpdate: (updated: Partial<SiteSubmitData>) => void;
+  /** Default true. The new deal screen shows demographics on its own Site tab. */
+  showDemographics?: boolean;
 }
 
 // Helper functions
@@ -290,7 +292,7 @@ interface DealUpdatedDetail {
 // Fields rendered on this tab that live on site_submit rather than deal.
 const SITE_SUBMIT_FIELDS = new Set(['date_submitted']);
 
-export default function DealDataTab({ siteSubmit, dealId, isEditable, onUpdate }: DealDataTabProps) {
+export default function DealDataTab({ siteSubmit, dealId, isEditable, onUpdate, showDemographics = true }: DealDataTabProps) {
   const [deal, setDeal] = useState<DealData | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -666,11 +668,13 @@ export default function DealDataTab({ siteSubmit, dealId, isEditable, onUpdate }
       </FieldGroup>
 
       {/* Demographics (includes client-specific enrichment) */}
-      <DemographicsSection
-        siteSubmit={siteSubmit}
-        isEditable={isEditable}
-        onUpdate={onUpdate}
-      />
+      {showDemographics && (
+        <DemographicsSection
+          siteSubmit={siteSubmit}
+          isEditable={isEditable}
+          onUpdate={onUpdate}
+        />
+      )}
 
       {/* Original Site Submit Values - Collapsible.
           Shows the snapshot the site submit captured at creation (and any edits

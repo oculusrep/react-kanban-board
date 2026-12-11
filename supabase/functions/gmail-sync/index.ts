@@ -14,7 +14,7 @@
  */
 
 import { classifyTier1, buildTier1Stub, TIER1_MODE } from '../_shared/tier1.ts';
-import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { authorizeCaller, isAdminCaller, ownConnectionIds } from '../_shared/caller-auth.ts';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 import {
@@ -97,10 +97,20 @@ serve(async (req) => {
     let query = supabase
       .from('gmail_connection')
       .select('*')
+      .eq('send_only', false)
       .eq('is_active', true);
 
     if (targetConnectionId) {
       query = query.eq('id', targetConnectionId);
+    }
+    // Non-admins sync only their own mailbox.
+    if (caller.kind === 'internal_user' && !isAdminCaller(caller)) {
+      const own = await ownConnectionIds(supabase, caller);
+      if (targetConnectionId && !own.includes(targetConnectionId)) {
+        return new Response(JSON.stringify({ success: false, error: 'connection not found' }),
+          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      query = query.in('id', own.length ? own : ['00000000-0000-0000-0000-000000000000']);
     }
 
     const { data: connections, error: fetchError } = await query;

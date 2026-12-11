@@ -589,6 +589,7 @@ serve(async (req) => {
           const { data: gmailConn } = await supabase
             .from('gmail_connection')
             .select('*')
+            .eq('send_only', false)
             .eq('user_id', internalUserId)
             .eq('is_active', true)
             .single();
