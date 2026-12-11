@@ -52,6 +52,8 @@ import { projectionHorizonDays, scenarioEvents, monthLabel } from './projection.
  */
 export const MIKE_SPLIT_INTENTIONALLY_ZERO: Record<string, string> = {
   'd5f8c5c7-fb50-4a70-a2c9-796d7e35240f': 'LCF - The Peach - Buckhead: Mike takes no split (confirmed by Mike 2026-12-03).',
+  'bf0f0d52-c71f-4781-ba9e-752a00f92fd3': 'Benchmark - Douglasville (BOR): Mike takes no split (confirmed by Mike 2026-12-11).',
+  '401b4e04-bee5-4827-9620-0409ad482cc2': 'Foxtail Coffee - Acworth (BOR): Mike takes no split (confirmed by Mike 2026-12-11).',
 };
 
 export type OwnerScenario = 'committed' | 'pipeline';
