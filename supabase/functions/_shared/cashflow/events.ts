@@ -295,8 +295,11 @@ export function buildCashEvents(
       if (remaining === null) warning = payoff.warning;
     }
 
+    const skips = s.advance_broker_id === BROKER_IDS.arty ? new Set(data.artyDrawSkips ?? []) : null;
     for (const date of dates) {
       if (remaining !== null && remaining <= 0.005) break;
+      // Arty skipped this payday's draw in OVIS: no outflow.
+      if (skips?.has(date)) continue;
       const entered = amount ? findEntered(s.qb_payee_names, date, amount) : null;
       let amt = amount || 0;
       let note: string | undefined;

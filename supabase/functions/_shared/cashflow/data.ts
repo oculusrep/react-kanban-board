@@ -158,6 +158,8 @@ export interface CashData extends BudgetData {
   /** Bank-register lines from the same QBO refresh as `balances` (empty if none yet). */
   bankTxns: BankTxnRow[];
   scheduled: ScheduledPayment[];
+  /** Paydays Mike skipped Arty's draw on (arty_draw status 'skipped'): no draw outflow that day. */
+  artyDrawSkips?: string[];
   payments: PaymentRow[];
   splits: SplitRow[];
   splitBills: SplitBillRow[];
@@ -251,6 +253,14 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
     )
     .order("name");
   if (schedErr) throw schedErr;
+  // Skipped Arty draws (docs/ARTY_DRAW_BILLS_AND_STATEMENT.md). Missing table = not migrated yet.
+  const { data: skipRows, error: skipErr } = await supabase
+    .from("arty_draw")
+    .select("period_date")
+    .eq("status", "skipped");
+  if (skipErr) console.warn("[cashflow] arty_draw unavailable — no skipped draws applied:", skipErr.message);
+  const artyDrawSkips = ((skipRows || []) as { period_date: string }[]).map((r) => r.period_date);
+
   const { data: inst, error: instErr } = await supabase
     .from("scheduled_payment_installment")
     .select("scheduled_payment_id, due_date, amount, principal, fee")
@@ -445,6 +455,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
     balancesFetchedAt,
     bankTxns,
     scheduled,
+    artyDrawSkips,
     payments,
     splits,
     splitBills,

@@ -164,6 +164,15 @@ export default function FinanceHubPage() {
 
   const reports: FinanceToolCard[] = [
     {
+      title: "Arty's Statement",
+      description: 'Draw Bills for each payday, what Arty is owed, and his year so far.',
+      icon: <Receipt className="h-8 w-8" />,
+      path: '/reports/arty-statement',
+      color: 'text-indigo-600',
+      bgColor: 'bg-indigo-50',
+      borderColor: 'border-indigo-200',
+    },
+    {
       title: 'Arty Draw Report',
       description: 'Track commission draws and balances for Arty.',
       icon: <Receipt className="h-8 w-8" />,

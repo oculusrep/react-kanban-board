@@ -111,6 +111,14 @@ export default function ReportsPage() {
       adminOnly: true
     },
     {
+      id: "arty-statement",
+      name: "Arty's Statement",
+      description: "Arty's draws, what he's owed, ahead/behind for the year, and draw Bills for each payday",
+      route: "/reports/arty-statement",
+      icon: "🧾",
+      permission: "can_view_arty_draw_report"
+    },
+    {
       id: "arty-draw",
       name: "Arty's Draw Account",
       description: "View commission draws and credits for Arty's draw account from QuickBooks",
