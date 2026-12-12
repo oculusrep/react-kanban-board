@@ -6,7 +6,7 @@ import { supabase } from '../../lib/supabaseClient';
 import { BrokerPaymentSplit } from '../../types/payment-dashboard';
 import DatePickerInput from './DatePickerInput';
 import ArtyCommissionEmailModal from './ArtyCommissionEmailModal';
-import ArtySplitPayPanel, { artyStatus, useArtySplitState } from './ArtySplitPayPanel';
+import ArtySplitPayPanel, { ArtyDrawNetBoxes, useArtySplitState } from './ArtySplitPayPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { dealDocsGateReason, overrideMarkSplitPaid, payGate } from '../../lib/dealDocs';
 
@@ -47,7 +47,6 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
   // Arty: two-step paid (advance applied, then net paid) replaces the checkbox. docs/ARTY_SPLIT_TWO_STEP_PAID.md
   const [showArtySteps, setShowArtySteps] = useState(false);
   const artySplit = useArtySplitState(isArty ? split.payment_split_id : null);
-  const artyState = artySplit.state ? artyStatus(artySplit.state) : null;
 
   const formatCurrency = (amount: number | null) => {
     if (amount === null) return '-';
@@ -62,15 +61,6 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
   const formatPercent = (percent: number | null) => {
     if (percent === null) return '';
     return `${Math.round(percent)}%`;
-  };
-
-  const formatDate = (dateString: string | null) => {
-    if (!dateString) return '';
-    return new Date(dateString).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
   };
 
   const getLocalDateString = () => {
@@ -425,22 +415,7 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
         </td>
         <td className="px-2 py-2 text-sm">
           {isArty ? (
-            <button
-              onClick={() => setShowArtySteps((v) => !v)}
-              className="px-2 py-0.5 text-xs font-medium rounded border"
-              style={localPaid
-                ? { borderColor: '#8FA9C8', color: '#4A6B94', backgroundColor: '#FFFFFF' }
-                : { borderColor: '#002147', color: '#FFFFFF', backgroundColor: '#002147' }}
-              title="Step 1: apply his draw advance. Step 2: pay the net balance."
-            >
-              {localPaid
-                ? `Paid${localPaidDate ? ' ' + formatDate(localPaidDate) : ''}`
-                : artyState === 'payroll_match'
-                  ? 'Paid via payroll – match in QBO'
-                  : artyState === 'owed'
-                    ? 'Net owed'
-                    : 'Advance / Net pay'} {showArtySteps ? '▴' : '▾'}
-            </button>
+            <ArtyDrawNetBoxes state={artySplit.state} open={showArtySteps} onClick={() => setShowArtySteps((v) => !v)} />
           ) : (
           <div className="flex items-center space-x-2">
             <input

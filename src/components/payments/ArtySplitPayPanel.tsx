@@ -396,4 +396,64 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
   );
 };
 
+/**
+ * Arty's two boxes: Draw (advance applied) and Net (net paid). Read-only marks; the host toggles the
+ * two-step panel on click, so nothing bypasses the QBO flow.
+ */
+export const ArtyDrawNetBoxes: React.FC<{ state: SplitState | null; onClick: () => void; open?: boolean }> = ({ state, onClick, open }) => {
+  const status = state ? artyStatus(state) : null;
+  const legacyPaid = !!state?.paid && state.advanceApplied === null;
+  const drawDone = !!state && (state.advanceApplied !== null || state.paid);
+  const drawSub = !state ? '…'
+    : state.advanceApplied !== null ? `${money(state.advanceApplied)} · ${shortDate(state.advanceAppliedDate)}`
+    : legacyPaid ? 'before two-step' : 'not applied';
+  const remaining = state ? Math.max(0, artyRemaining(state)) : 0;
+  const netDone = status === 'paid';
+  const netSub = !state ? '…'
+    : status === 'paid' ? `Paid${state.paidDate ? ' ' + shortDate(state.paidDate) : ''}`
+    : status === 'payroll_match' ? 'payroll — match in QBO'
+    : status === 'owed' ? `${money(remaining)} owed`
+    : '—';
+  const mark = (done: boolean, warn = false) => (
+    <span
+      className="inline-flex items-center justify-center w-4 h-4 rounded-sm text-[11px] leading-none flex-shrink-0"
+      style={done
+        ? { backgroundColor: '#002147', color: '#FFFFFF', border: '1px solid #002147' }
+        : { backgroundColor: '#FFFFFF', border: `1px solid ${warn ? '#A27B5C' : '#8FA9C8'}` }}
+    >
+      {done ? '✓' : ''}
+    </span>
+  );
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-center gap-3 text-left"
+      title="Draw = his advance applied to this split. Net = the rest paid to him. Click to open both steps."
+    >
+      <span className="flex items-center gap-1.5">
+        {mark(drawDone)}
+        <span className="text-xs">
+          <span className="font-medium" style={{ color: '#002147' }}>Draw</span>
+          <span className="block" style={{ color: '#4A6B94' }}>{drawSub}</span>
+        </span>
+      </span>
+      <span className="flex items-center gap-1.5">
+        {mark(netDone, status === 'owed' || status === 'payroll_match')}
+        <span className="text-xs">
+          <span className="font-medium" style={{ color: '#002147' }}>Net</span>
+          <span className="block" style={{ color: status === 'owed' ? '#A27B5C' : '#4A6B94' }}>{netSub}</span>
+        </span>
+      </span>
+      <span className="text-xs" style={{ color: '#8FA9C8' }}>{open ? '▴' : '▾'}</span>
+    </button>
+  );
+};
+
+function shortDate(d: string | null): string {
+  if (!d) return '';
+  const [, m, dd] = d.slice(0, 10).split('-');
+  return `${Number(m)}/${Number(dd)}`;
+}
+
 export default ArtySplitPayPanel;

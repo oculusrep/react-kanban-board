@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { PaymentSplit } from '../lib/types';
 import PercentageInput from './PercentageInput';
 import { ValidationTotals } from '../hooks/usePaymentSplitValidation';
+import ArtySplitPayPanel, { ArtyDrawNetBoxes, useArtySplitState } from './payments/ArtySplitPayPanel';
 
 interface BrokerSplitEditorProps {
   split: PaymentSplit;
@@ -22,6 +23,10 @@ const BrokerSplitEditor: React.FC<BrokerSplitEditorProps> = ({
   onPaidChange,
   onPaidDateChange
 }) => {
+  // Arty: Draw + Net boxes and the two-step panel instead of the single Paid box (docs/ARTY_SPLIT_TWO_STEP_PAID.md).
+  const isArty = brokerName.toLowerCase().includes('arty') && !!split.id;
+  const arty = useArtySplitState(isArty ? split.id : null);
+  const [showArtySteps, setShowArtySteps] = useState(false);
   return (
     <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
       <div className="space-y-2 mb-4">
@@ -33,7 +38,9 @@ const BrokerSplitEditor: React.FC<BrokerSplitEditorProps> = ({
             <div className="text-sm font-semibold text-gray-900">
               ${(split.split_broker_total || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </div>
-            {onPaidChange && (
+            {isArty ? (
+              <ArtyDrawNetBoxes state={arty.state} open={showArtySteps} onClick={() => setShowArtySteps((v) => !v)} />
+            ) : onPaidChange && (
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -48,7 +55,13 @@ const BrokerSplitEditor: React.FC<BrokerSplitEditorProps> = ({
         </div>
 
         {/* Paid Date Input - shown when paid is checked */}
-        {split.paid && onPaidDateChange && (
+        {isArty && showArtySteps && (
+          <div className="rounded p-2" style={{ backgroundColor: '#F8FAFC' }}>
+            <ArtySplitPayPanel paymentSplitId={split.id} onChanged={() => void arty.reload()} />
+          </div>
+        )}
+
+        {!isArty && split.paid && onPaidDateChange && (
           <div className="flex items-center gap-2 justify-end">
             <span className="text-xs text-gray-600">Paid on:</span>
             <input

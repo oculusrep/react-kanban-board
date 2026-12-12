@@ -25,7 +25,7 @@ If the advance had been ≥ $10,000, step 1 applies $10,000, nothing is left, an
 
 ## Where it lives
 
-- UI: `src/components/payments/ArtySplitPayPanel.tsx` (drop-in, takes `paymentSplitId`) — used in `BrokerPaymentRow` (Arty's checkbox is replaced by an "Advance / Net pay" toggle) and in the Cash tab's `OwedOutPanel` ("Apply advance" / "Pay net").
+- UI: `src/components/payments/ArtySplitPayPanel.tsx` (drop-in, takes `paymentSplitId`) — used in `BrokerPaymentRow` (Payment Dashboard) and `BrokerSplitEditor` (deal payment tab), where Arty's single Paid box is replaced by two boxes, **Draw** (advance applied: amount · date) and **Net** (paid date, or "$X owed" / "payroll — match in QBO"); clicking either opens the two steps (`ArtyDrawNetBoxes`, 2026-12-12). Also in the Cash tab's `OwedOutPanel` ("Apply advance" / "Pay net").
 - Step 1 dialog: `ArtyCommissionEmailModal` with `mode="apply_advance"` (amount + date inputs; email preview re-renders for the amount).
 - Edge function: `process-arty-commission` with `action: 'apply_advance' | 'record_net_payment'`. No `action` = legacy one-shot (JE + net Bill + mark paid), kept for compatibility, no longer called by the UI.
 - QBO helpers: `createVendorCredit`, `createBillPayment`, `getBillBalance` in `_shared/quickbooks.ts`. Every entity created is recorded in `qb_commission_entry` (`Bill`, `VendorCredit`, `BillPayment`).
