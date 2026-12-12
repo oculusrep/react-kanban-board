@@ -83,6 +83,7 @@ Read-only reconciliation of QBO vendor 380, 2024 – Dec 12, 2026:
   the shifted matching; the Dec 1 payment (memo "11/30 Payment") had been applied to Nov 15 (8774).
 - Mike matched Bill 8804 to the Dec 15 draw payment, deleted the Dec 31 recurring Bill and turned the
   recurring draw Bill off (2026-12-12).
-- Open question recorded, not decided: whether the Jan 15, 2025 draw fell under the draw-against-commission
-  deal. If it did, the draw account is exact. If the deal started Jan 31, 2025, Arty was over-recovered
-  by $2,083.33 (duplicate Bill 6813).
+- **Resolved 2026-12-12:** Mike confirmed Arty carried a **$7,269.00** draw balance into 2026, the figure
+  QBO's draw account gives for Jan 1, 2026. The 2025 activity is therefore right as booked: the Jan 15, 2025
+  draw counted under the draw-against-commission deal, so there was no $2,083.33 over-recovery. (The other
+  reading, a deal starting Jan 31, 2025, would have carried in $5,185.67.)
