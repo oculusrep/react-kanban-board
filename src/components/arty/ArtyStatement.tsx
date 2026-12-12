@@ -2,7 +2,7 @@
 // Drop-in: no route params. Everything comes from the arty-draws edge function (live QBO).
 //   - Right now: draw balance still to be repaid by commissions, and what Arty is owed (open Bills).
 //   - Payday (admin): create the draw Bill for the next payday, skip it, or mark it paid outside OVIS.
-//   - The year by month: draws, commissions earned, ahead (+) or behind (−) for the year.
+//   - The year by month: draws, commissions earned, applied to the draw, net paid, running draw balance.
 //   - Forecast: months he's likely to need a draw, from his expected splits.
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -12,7 +12,6 @@ import type { Payday, Statement } from '../../../supabase/functions/_shared/arty
 const C = { midnight: '#002147', steel: '#4A6B94', slate: '#8FA9C8', terracotta: '#A27B5C', page: '#F8FAFC' };
 
 const money = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-const signed = (n: number) => (n > 0.005 ? `+${money(n)}` : n < -0.005 ? `−${money(Math.abs(n))}` : money(0));
 
 function fmtDate(d: string | null | undefined): string {
   if (!d) return '';
@@ -52,6 +51,12 @@ export interface ArtyStatementProps {
 }
 
 export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
+  const [openMonths, setOpenMonths] = useState<Set<string>>(new Set());
+  const toggleMonth = (m: string) => setOpenMonths((prev) => {
+    const next = new Set(prev);
+    if (next.has(m)) next.delete(m); else next.add(m);
+    return next;
+  });
   const thisYear = new Date().getFullYear();
   const [year, setYear] = useState(initialYear ?? thisYear);
   const [data, setData] = useState<StatementResponse | null>(null);
@@ -157,8 +162,8 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
               sub={s.owed.total > 0.005
                 ? [s.owed.bills.length ? `${s.owed.bills.length} open Bill${s.owed.bills.length === 1 ? '' : 's'}` : '', (s.owed.pending_net?.length ?? 0) ? `${s.owed.pending_net.length} net not billed yet` : ''].filter(Boolean).join(' · ') + ' — see below'
                 : 'Nothing open'} />
-            <Tile label={`Ahead / behind for ${s.year}`} value={signed(s.ytd.ahead)}
-              sub="Commissions earned − draws taken, after the balance carried in" accent={s.ytd.ahead < -0.005 ? C.terracotta : undefined} />
+            <Tile label={`Net commission paid in ${s.year}`} value={money(s.ytd.net_paid)}
+              sub="Commissions beyond what repaid his draws — already paid to him" />
             <Tile label={`Draws taken in ${s.year}`} value={money(s.ytd.draws)}
               sub={`${s.ytd.draw_count} draw${s.ytd.draw_count === 1 ? '' : 's'} · earned ${money(s.ytd.earned)}`} />
           </div>
@@ -258,10 +263,13 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
 
           {/* Year by month */}
           <Card title={`${s.year} by month`}>
-            <Table head={['Month', 'Draws taken', 'Commissions earned', 'Repaid from commissions', 'Ahead (+) / behind (−)']} right={[1, 2, 3, 4]}>
+            <Table head={['Month', 'Draws paid to Arty', 'Commissions earned', 'Applied to his draw', 'Net paid to Arty', 'Draw balance he owes']} right={[1, 2, 3, 4, 5]}>
               <tr className="border-t" style={{ borderColor: C.slate }}>
-                <td className="py-2 pr-3" colSpan={4}>Carried in from {s.year - 1}</td>
-                <td className="py-2 text-right">{signed(-s.carried_in)}</td>
+                <td className="py-2 pr-3" colSpan={5}>
+                  Carried in from {s.year - 1}
+                  {s.carried_in_note && <div className="text-xs" style={{ color: C.steel }}>{s.carried_in_note}</div>}
+                </td>
+                <td className="py-2 text-right">{money(s.carried_in)}</td>
               </tr>
               {s.months.map((m) => (
                 <tr key={m.month} className="border-t" style={{ borderColor: C.slate }}>
@@ -269,7 +277,10 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
                   <td className="py-2 pr-3 text-right">{m.draws ? `${money(m.draws)} (${m.draw_count})` : '—'}</td>
                   <td className="py-2 pr-3 text-right" style={{ color: C.steel }}>{m.earned ? money(m.earned) : '—'}</td>
                   <td className="py-2 pr-3 text-right">{m.repaid ? money(m.repaid) : '—'}</td>
-                  <td className="py-2 text-right font-medium" style={{ color: m.ahead_after < -0.005 ? C.terracotta : C.midnight }}>{signed(m.ahead_after)}</td>
+                  <td className="py-2 pr-3 text-right" style={{ color: C.steel }}>{Math.abs(m.net_paid) > 0.005 ? money(m.net_paid) : '—'}</td>
+                  <td className="py-2 text-right font-medium" style={{ color: m.draw_balance_after > 0.005 ? C.terracotta : C.midnight }}>
+                    {m.draw_balance_after > 0.005 ? money(m.draw_balance_after) : 'Paid off'}
+                  </td>
                 </tr>
               ))}
               <tr className="border-t font-medium" style={{ borderColor: C.slate }}>
@@ -277,36 +288,78 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
                 <td className="py-2 pr-3 text-right">{money(s.ytd.draws)} ({s.ytd.draw_count})</td>
                 <td className="py-2 pr-3 text-right">{money(s.ytd.earned)}</td>
                 <td className="py-2 pr-3 text-right">{money(s.ytd.repaid)}</td>
-                <td className="py-2 text-right">{signed(s.ytd.ahead)}</td>
+                <td className="py-2 pr-3 text-right">{money(s.ytd.net_paid)}</td>
+                <td className="py-2 text-right">{s.months.length && s.months[s.months.length - 1].draw_balance_after > 0.005 ? money(s.months[s.months.length - 1].draw_balance_after) : 'Paid off'}</td>
               </tr>
             </Table>
             <p className="mt-2 text-xs" style={{ color: C.steel }}>
-              Ahead means he has earned more than he has drawn this year; that surplus is paid to him as net commission.
-              Behind means draws are still waiting to be repaid by future commissions.
+              Each draw counts on the payday Arty was paid. His commissions first repay his draw balance ("Applied to his draw");
+              anything left over is paid to him as net commission ("Net paid to Arty") and is not owed to him again.
+              "Draw balance he owes" is what future commissions still have to repay.
             </p>
           </Card>
 
           {/* Forecast */}
-          <Card title="When he's likely to need a draw">
-            <Table head={['Month', 'Expected commission', 'Weighted by probability', 'Draw likely?']} right={[1, 2]}>
-              {s.forecast.map((f) => (
-                <tr key={f.month} className="border-t align-top" style={{ borderColor: C.slate }}>
-                  <td className="py-2 pr-3">{fmtMonth(f.month)}</td>
-                  <td className="py-2 pr-3 text-right" title={f.deals.map((d) => `${d.label}: ${money(d.amount)} (${d.probability}%)`).join('\n')}>
-                    {f.expected ? money(f.expected) : '—'}
-                    {f.deals.length > 0 && <div className="text-xs" style={{ color: C.steel }}>{f.deals.length} payment{f.deals.length === 1 ? '' : 's'}</div>}
-                  </td>
-                  <td className="py-2 pr-3 text-right" style={{ color: C.steel }}>{f.expected_weighted ? money(f.expected_weighted) : '—'}</td>
-                  <td className="py-2 font-medium" style={{ color: f.draw_likely === 'yes' ? C.terracotta : f.draw_likely === 'maybe' ? C.steel : C.midnight }}>
-                    {f.draw_likely === 'yes' ? 'Yes' : f.draw_likely === 'maybe' ? 'Maybe' : 'No'}
-                  </td>
-                </tr>
-              ))}
+          <Card title="Arty's expected commissions — and when he's likely to need a draw">
+            <Table head={["Month", "Arty's expected splits", 'Weighted by probability', 'Draw likely?']} right={[1, 2]}>
+              {s.forecast.map((f) => {
+                const isOpen = openMonths.has(f.month);
+                return (
+                  <React.Fragment key={f.month}>
+                    <tr className="border-t align-top" style={{ borderColor: C.slate, cursor: f.deals.length ? 'pointer' : undefined }}
+                      onClick={() => f.deals.length && toggleMonth(f.month)}>
+                      <td className="py-2 pr-3">
+                        {f.deals.length > 0 && <span className="inline-block w-4 text-xs" style={{ color: C.steel }}>{isOpen ? '▾' : '▸'}</span>}
+                        {fmtMonth(f.month)}
+                      </td>
+                      <td className="py-2 pr-3 text-right">
+                        {f.expected ? money(f.expected) : '—'}
+                        {f.deals.length > 0 && <div className="text-xs" style={{ color: C.steel }}>{f.deals.length} payment{f.deals.length === 1 ? '' : 's'}</div>}
+                      </td>
+                      <td className="py-2 pr-3 text-right" style={{ color: C.steel }}>{f.expected_weighted ? money(f.expected_weighted) : '—'}</td>
+                      <td className="py-2 font-medium" style={{ color: f.draw_likely === 'yes' ? C.terracotta : f.draw_likely === 'maybe' ? C.steel : C.midnight }}>
+                        {f.draw_likely === 'yes' ? 'Yes' : f.draw_likely === 'maybe' ? 'Maybe' : 'No'}
+                      </td>
+                    </tr>
+                    {isOpen && (
+                      <tr style={{ backgroundColor: '#F8FAFC' }}>
+                        <td colSpan={4} className="py-2 px-4">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr style={{ color: C.steel }}>
+                                <th className="text-left font-normal py-1">Expected</th>
+                                <th className="text-left font-normal py-1">Payment</th>
+                                <th className="text-right font-normal py-1">Arty's split</th>
+                                <th className="text-right font-normal py-1">Probability</th>
+                                <th className="text-right font-normal py-1">Repays draw</th>
+                                <th className="text-right font-normal py-1">Net to Arty</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {f.deals.map((d, k) => (
+                                <tr key={k} className="border-t" style={{ borderColor: C.slate }}>
+                                  <td className="py-1 pr-3">{fmtDate(d.date)}</td>
+                                  <td className="py-1 pr-3">{d.label}</td>
+                                  <td className="py-1 pr-3 text-right">{money(d.amount)}</td>
+                                  <td className="py-1 pr-3 text-right" style={{ color: C.steel }}>{d.probability}%</td>
+                                  <td className="py-1 pr-3 text-right" style={{ color: C.steel }}>{d.to_draw > 0.005 ? money(d.to_draw) : '—'}</td>
+                                  <td className="py-1 text-right">{money(d.net_to_arty)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </Table>
             <p className="mt-2 text-xs" style={{ color: C.steel }}>
-              From Arty's splits on payments not yet received, by expected date, weighted by deal probability.
-              "Yes" when the weighted total is under two draws ({money(2 * s.draw_amount)}); "Maybe" under three.
-              Changes as deal dates and probabilities move.
+              Amounts are Arty's split on each payment, not the gross commission. Click a month to see its payments.
+              "Repays draw" / "Net to Arty" assume the payments land in date order against today's draw balance
+              ({money(s.draw_balance_now)}), before any further draws. "Draw likely?" is "Yes" when the weighted total is
+              under two draws ({money(2 * s.draw_amount)}), "Maybe" under three.
             </p>
           </Card>
 
@@ -331,7 +384,10 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
                 <Table head={['Date', 'Type', 'No.', 'Memo', 'Draw', 'Repaid']} right={[4, 5]}>
                   {s.draw_lines.map((l, i) => (
                     <tr key={`${l.date}-${i}`} className="border-t" style={{ borderColor: C.slate }}>
-                      <td className="py-1 pr-3">{fmtDate(l.date)}</td>
+                      <td className="py-1 pr-3">
+                        {fmtDate(l.date)}
+                        {l.paycheck && <div className="text-xs" style={{ color: C.steel }}>paid {fmtDate(l.paycheck)}</div>}
+                      </td>
                       <td className="py-1 pr-3">{l.type || ''}</td>
                       <td className="py-1 pr-3">{l.doc || ''}</td>
                       <td className="py-1 pr-3 text-sm" style={{ color: C.steel }}>{l.memo || ''}</td>

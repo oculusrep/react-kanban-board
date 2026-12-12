@@ -166,3 +166,44 @@ test('statement: net owed after Net Pay (no Bill yet) counts in owed', () => {
   assert.equal(st.owed.pending_net.length, 1);
   assert.equal(st.owed.total, 350.5);
 });
+
+test('statement: one-behind draw Bills count on their paycheck; running draw balance and net paid', () => {
+  const D = 2083.33;
+  const bill = (date: string) => ({ date, amount: D, type: 'Bill' });
+  const st = buildStatement({
+    year: 2026, today: '2026-12-12', drawBalanceNow: 0,
+    drawLines: [
+      bill('2025-12-31'),             // paid by the Jan 15, 2026 paycheck
+      bill('2026-01-15'),             // paid Jan 31
+      { date: '2026-02-10', amount: -5000, type: 'Journal Entry' },
+      bill('2026-11-30'),             // paid Dec 15
+      { date: '2026-12-11', amount: -(2 * D + 5000 - 5000 + D - 2 * D + 2 * D), type: 'Journal Entry' },
+    ],
+    commissionLines: [{ date: '2026-02-10', amount: 6000 }, { date: '2026-12-11', amount: 3 * D }],
+    openBills: [], forecastSplits: [],
+  });
+  // Dec 31, 2025 Bill moves into 2026: carry-in is what was drawn and unpaid before it.
+  assert.ok(st.carried_in_note && st.carried_in_note.includes('2025-12-31'));
+  const jan = st.months.find((m) => m.month === '2026-01')!;
+  assert.equal(jan.draw_count, 2); // Jan 15 + Jan 31 paychecks
+  const nov = st.months.find((m) => m.month === '2026-11')!;
+  assert.equal(nov.draw_count, 0); // Nov 30 Bill is the Dec 15 paycheck
+  const dec = st.months.find((m) => m.month === '2026-12')!;
+  assert.equal(dec.draw_count, 1); // counted already: the Bill exists in QBO
+  const feb = st.months.find((m) => m.month === '2026-02')!;
+  assert.equal(feb.net_paid, 1000); // 6000 earned − 5000 applied
+  // Running balance ends at QBO's draw balance.
+  assert.equal(st.months[st.months.length - 1].draw_balance_after, 0);
+  // Ahead total is unchanged by the re-dating.
+  assert.equal(st.ytd.ahead, st.ytd.net_paid - 0);
+});
+
+test('forecast: Arty split repays the draw first, in date order, then nets to him', () => {
+  const f = forecastDraws([
+    { date: '2027-01-20', amount: 3000, probability: 90, label: 'B' },
+    { date: '2027-01-05', amount: 1000, probability: 50, label: 'A' },
+  ], '2027-01', 1, 2083.33, 2500);
+  const [a, b] = f[0].deals;
+  assert.equal(a.label, 'A'); assert.equal(a.to_draw, 1000); assert.equal(a.net_to_arty, 0);
+  assert.equal(b.to_draw, 1500); assert.equal(b.net_to_arty, 1500);
+});

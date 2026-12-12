@@ -38,13 +38,22 @@ Live from QBO on every load (`arty-draws` action `statement`):
 |---|---|
 | Draw balance to repay | draw account `CurrentBalance` |
 | Owed to Arty now | open Bills to his vendor (draw vs commission by the Bill's account) |
-| Year by month: draws, repaid, earned, ahead/behind | General Ledger of the draw account (+ draw, − repaid) and of *Commissions Paid Out: Santos* (+ earned), signed by `subt_nat_amount` |
-| Carried in | draw balance now − every draw-account line from Jan 1 on (future-dated included) |
-| Forecast | Arty's splits on payments not yet received, by `payment_date_estimated`, weighted by deal probability; draw likely = weighted month < 2 draws, maybe < 3 |
+| Year by month: draws paid to Arty, commissions earned, applied to his draw, net paid to Arty, draw balance he owes (running) | General Ledger of the draw account (+ draw, − repaid) and of *Commissions Paid Out: Santos* (+ earned), signed by `subt_nat_amount` |
+| Carried in | draw balance now − every draw-account line counted in the year (future-dated included) |
+| Forecast | **Arty's split** (not gross) on payments not yet received, by `payment_date_estimated`, weighted by deal probability; draw likely = weighted month < 2 draws, maybe < 3. Each month expands to its payments with "Repays draw" / "Net to Arty", applied in date order against today's draw balance, before further draws |
 | Paydays | `arty_draw` rows (paydays before the first OVIS decision show "Before OVIS") |
 
-**Ahead/behind** = commissions earned this year − draws taken this year − balance carried in.
-Example: draw at $0 on Jan 1, $10,000 earned, no draws → **+$10,000**.
+**Draws count on the paycheck, not the Bill date (2026-12-12).** Draw Bills dated 2024-04 through
+2026-11-30 were matched one payday late (Bill dated P paid by the paycheck on the next payday), so the
+statement counts each such Bill on the next payday (`paycheckDate`, `DRAW_BILLS_ALIGNED_FROM = 2026-12-15`).
+For 2026 that moves the Dec 31, 2025 Bill (paid Jan 15, 2026) into 2026: carried in **$5,185.67**, plus
+that draw = QBO's $7,269.00 on Jan 1 (a note under the carry-in line says so). Through Dec 15, 2026: 23
+draws. Totals are unchanged.
+
+**Net commission paid** (tile, and the "Net paid to Arty" column) = commissions earned − commission applied
+to his draw: cash already paid to him, not owed again. Replaces the old "Ahead / behind" tile, which read
+as money owed to Arty. The running **Draw balance he owes** column is what Mike and Arty use when a
+commission comes in: that much of it goes to the draw first.
 
 Who sees it: admins (with the Payday buttons) and anyone with `can_view_arty_draw_report` (read only;
 QBO links hidden).

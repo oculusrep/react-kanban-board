@@ -147,6 +147,8 @@ export interface LedgerLine {
   type?: string | null;
   doc?: string | null;
   memo?: string | null;
+  /** Statement only: the payday this draw counts on, when it differs from the QBO date. */
+  paycheck?: string;
 }
 
 export interface OpenBill {
@@ -173,6 +175,21 @@ export interface ForecastSplit {
   label: string;
 }
 
+/**
+ * Draw Bills dated before this were matched one payday late (2024-04 → 2026-11): the Bill dated payday P
+ * was paid by the paycheck on the next payday. The statement counts each draw on its paycheck, so those
+ * Bills move forward one payday. From this date on a draw Bill is dated the payday it pays.
+ */
+export const DRAW_BILLS_ALIGNED_FROM = '2026-12-15';
+export const DRAW_BILLS_SHIFTED_FROM = '2024-04-01';
+
+/** The payday a draw-account line counts on: a one-behind draw Bill moves to its paycheck's payday. */
+export function paycheckDate(l: LedgerLine): string {
+  const isDrawBill = l.amount > 0 && (l.type || '').toLowerCase() === 'bill';
+  if (!isDrawBill || l.date < DRAW_BILLS_SHIFTED_FROM || l.date >= DRAW_BILLS_ALIGNED_FROM) return l.date;
+  return nextPayday(addDays(l.date, 1));
+}
+
 export interface StatementMonth {
   month: string;         // YYYY-MM
   draws: number;
@@ -181,6 +198,10 @@ export interface StatementMonth {
   earned: number;
   /** Earned so far this year minus draws so far, after the balance carried in: + = ahead. */
   ahead_after: number;
+  /** Commission paid to Arty in cash this month (earned − applied to his draw). */
+  net_paid: number;
+  /** Draw balance at month end: what Arty still owes back (0 = paid off). */
+  draw_balance_after: number;
 }
 
 export interface ForecastMonth {
@@ -188,7 +209,9 @@ export interface ForecastMonth {
   expected: number;
   expected_weighted: number;
   draw_likely: 'yes' | 'maybe' | 'no';
-  deals: { label: string; amount: number; probability: number; date: string }[];
+  /** Arty's split on each expected payment (not the gross commission). to_draw / net_to_arty: how it would
+   *  split if paid in date order against today's draw balance, before any further draws. */
+  deals: { label: string; amount: number; probability: number; date: string; to_draw: number; net_to_arty: number }[];
 }
 
 export interface Statement {
@@ -199,7 +222,9 @@ export interface Statement {
   draw_balance_now: number;
   /** Draw balance carried into the year (+ = owed by Arty). */
   carried_in: number;
-  ytd: { draws: number; draw_count: number; repaid: number; earned: number; ahead: number };
+  ytd: { draws: number; draw_count: number; repaid: number; earned: number; ahead: number; net_paid: number };
+  /** Draw Bill dated in the prior year but paid by a paycheck in this year (counted here, not in carried_in). */
+  carried_in_note: string | null;
   months: StatementMonth[];
   owed: { total: number; draws: number; commissions: number; bills: OpenBill[]; pending_net: PendingNet[]; pending_total: number };
   draw_lines: LedgerLine[];
@@ -220,7 +245,8 @@ function monthsBetween(fromMonth: string, toMonth: string): string[] {
   return out;
 }
 
-export function forecastDraws(splits: ForecastSplit[], fromMonth: string, months: number, drawAmount = ARTY_DRAW_AMOUNT): ForecastMonth[] {
+export function forecastDraws(splits: ForecastSplit[], fromMonth: string, months: number, drawAmount = ARTY_DRAW_AMOUNT, drawBalanceNow = 0): ForecastMonth[] {
+  let owes = Math.max(0, drawBalanceNow);
   const [y, m] = fromMonth.split('-').map(Number);
   const endY = y + Math.floor((m - 1 + months - 1) / 12);
   const endM = ((m - 1 + months - 1) % 12) + 1;
@@ -230,7 +256,11 @@ export function forecastDraws(splits: ForecastSplit[], fromMonth: string, months
     const deals = splits
       .filter((s) => monthOf(s.date) === month && s.amount > 0)
       .sort((a, b) => a.date.localeCompare(b.date))
-      .map((s) => ({ label: s.label, amount: r2(s.amount), probability: s.probability, date: s.date }));
+      .map((s) => {
+        const to_draw = r2(Math.min(owes, s.amount));
+        owes = r2(owes - to_draw);
+        return { label: s.label, amount: r2(s.amount), probability: s.probability, date: s.date, to_draw, net_to_arty: r2(s.amount - to_draw) };
+      });
     const expected = r2(deals.reduce((t, d) => t + d.amount, 0));
     const weighted = r2(deals.reduce((t, d) => t + d.amount * Math.max(0, Math.min(100, d.probability)) / 100, 0));
     return {
@@ -262,16 +292,23 @@ export function buildStatement(input: {
   const drawAmount = input.drawAmount ?? ARTY_DRAW_AMOUNT;
   const yStart = `${year}-01-01`;
   const yEnd = `${year}-12-31`;
-  const fromYear = input.drawLines.filter((l) => l.date >= yStart);
+  // Each draw counts on its paycheck's payday; `orig` (the QBO date) decides whether it has happened yet.
+  const lines = input.drawLines.map((l) => ({ ...l, orig: l.date, date: paycheckDate(l) }));
+  const fromYear = lines.filter((l) => l.date >= yStart);
   const carriedIn = r2(input.drawBalanceNow - fromYear.reduce((t, l) => t + l.amount, 0));
+  const pulledIn = fromYear.filter((l) => l.orig < yStart);
+  const carriedInNote = pulledIn.length
+    ? `The ${pulledIn.map((l) => l.orig).join(', ')} draw Bill${pulledIn.length > 1 ? 's were' : ' was'} paid by ${pulledIn.length > 1 ? 'paychecks' : 'the paycheck'} on ${pulledIn.map((l) => l.date).join(', ')}, so ${pulledIn.length > 1 ? 'they count' : 'it counts'} in ${year}. QBO's draw balance on Jan 1 was ${r2(carriedIn + pulledIn.reduce((t, l) => t + l.amount, 0)).toFixed(2)} including ${pulledIn.length > 1 ? 'them' : 'it'}.`
+    : null;
 
   const lastMonth = today.slice(0, 4) === String(year) ? monthOf(today) : today < yStart ? `${year}-01` : `${year}-12`;
   // Through today: future-dated entries (e.g. a draw Bill created ahead of its payday) aren't taken yet.
   const inYear = (d: string) => d >= yStart && d <= yEnd && d <= today;
-  const drawsY = fromYear.filter((l) => inYear(l.date));
+  const drawsY = fromYear.filter((l) => l.date >= yStart && l.date <= yEnd && l.orig <= today);
   const commY = input.commissionLines.filter((l) => inYear(l.date));
 
   let ahead = -carriedIn;
+  let balance = carriedIn;
   const months = monthsBetween(`${year}-01`, lastMonth).map((month) => {
     const dl = drawsY.filter((l) => monthOf(l.date) === month);
     const draws = r2(dl.filter((l) => l.amount > 0).reduce((t, l) => t + l.amount, 0));
@@ -279,10 +316,11 @@ export function buildStatement(input: {
     const repaid = r2(-dl.filter((l) => l.amount < 0).reduce((t, l) => t + l.amount, 0));
     const earned = r2(commY.filter((l) => monthOf(l.date) === month).reduce((t, l) => t + l.amount, 0));
     ahead = r2(ahead + earned - draws);
-    return { month, draws, draw_count, repaid, earned, ahead_after: ahead };
+    balance = r2(balance + draws - repaid);
+    return { month, draws, draw_count, repaid, earned, ahead_after: ahead, net_paid: r2(earned - repaid), draw_balance_after: balance };
   });
 
-  const sum = (k: 'draws' | 'draw_count' | 'repaid' | 'earned') => r2(months.reduce((t, mo) => t + mo[k], 0));
+  const sum = (k: 'draws' | 'draw_count' | 'repaid' | 'earned' | 'net_paid') => r2(months.reduce((t, mo) => t + mo[k], 0));
   const draws = input.openBills.filter((b) => b.kind === 'draw');
   const comm = input.openBills.filter((b) => b.kind === 'commission');
   const tot = (bs: OpenBill[]) => r2(bs.reduce((t, b) => t + b.balance, 0));
@@ -295,7 +333,8 @@ export function buildStatement(input: {
     draw_amount: drawAmount,
     draw_balance_now: r2(input.drawBalanceNow),
     carried_in: carriedIn,
-    ytd: { draws: sum('draws'), draw_count: sum('draw_count'), repaid: sum('repaid'), earned: sum('earned'), ahead: months.length ? months[months.length - 1].ahead_after : r2(-carriedIn) },
+    carried_in_note: carriedInNote,
+    ytd: { draws: sum('draws'), draw_count: sum('draw_count'), repaid: sum('repaid'), earned: sum('earned'), ahead: months.length ? months[months.length - 1].ahead_after : r2(-carriedIn), net_paid: sum('net_paid') },
     months,
     owed: {
       total: r2(tot(input.openBills) + pendingTotal),
@@ -305,7 +344,9 @@ export function buildStatement(input: {
       pending_net: pending,
       pending_total: pendingTotal,
     },
-    draw_lines: drawsY.sort((a, b) => a.date.localeCompare(b.date)),
-    forecast: forecastDraws(input.forecastSplits, monthOf(today), input.forecastMonths ?? 12, drawAmount),
+    draw_lines: drawsY
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map(({ orig, date, ...l }) => ({ ...l, date: orig, ...(orig !== date ? { paycheck: date } : {}) })),
+    forecast: forecastDraws(input.forecastSplits, monthOf(today), input.forecastMonths ?? 12, drawAmount, input.drawBalanceNow),
   };
 }

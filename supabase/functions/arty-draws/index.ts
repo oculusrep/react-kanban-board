@@ -233,7 +233,7 @@ serve(async (req) => {
 
       // Draw lines from Jan 1 through a year ahead, so future-dated entries are in the carry-in math.
       const [drawLines, commissionLines] = await Promise.all([
-        ledgerLines(connection, drawAccountId, `${year}-01-01`, `${year + 1}-12-31`),
+        ledgerLines(connection, drawAccountId, `${year - 1}-12-01`, `${year + 1}-12-31`), // Dec of prior year: a late-dated draw Bill paid in January
         ledgerLines(connection, commAccountId, `${year}-01-01`, `${year}-12-31`),
       ]);
 
