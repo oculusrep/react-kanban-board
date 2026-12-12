@@ -604,10 +604,16 @@ serve(async (req) => {
       let journalEntry: { Id: string; DocNumber?: string } | null = null;
       if (amount > 0) {
         const docNumber = await nextOvisDocNumber(supabase);
+        // Name = Santos vendor on both lines, so the entry shows on his vendor page in QBO.
+        const vendor = await artyVendor();
         const line = (posting: 'Debit' | 'Credit', ref: { value: string; name: string }) => ({
           Amount: amount,
           DetailType: 'JournalEntryLineDetail' as const,
-          JournalEntryLineDetail: { PostingType: posting, AccountRef: ref },
+          JournalEntryLineDetail: {
+            PostingType: posting,
+            AccountRef: ref,
+            Entity: { Type: 'Vendor' as const, EntityRef: { value: vendor.Id, name: vendor.DisplayName } },
+          },
           Description: `Commission (draw offset) - ${dealName} - ${paymentName}`,
         });
         journalEntry = await createJournalEntry(connection, {

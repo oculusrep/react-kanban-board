@@ -9,7 +9,7 @@ and marks the split paid; Mike then schedules / pays that Bill in QBO.
 
 | Step | What Mike does | QBO | OVIS |
 |---|---|---|---|
-| **1. Net Pay** (Draw box) | Opens the preview, checks the draw offset (default `min(split, draw balance)`, editable down to $0), sends the email. | **Journal Entry** `OVIS-###`: Dr Commissions Paid Out (Santos), Cr draw account `1150040000`, for the amount applied. No Bill yet. Skipped if $0. | `arty_advance_applied_usd/_date` set. **Draw ☑**, **Net ☐ "$X owed"**. Split stays unpaid unless nothing is left (then paid automatically). |
+| **1. Net Pay** (Draw box) | Opens the preview, checks the draw offset (default `min(split, draw balance)`, editable down to $0), sends the email. | **Journal Entry** `OVIS-###`: Dr Commissions Paid Out (Santos), Cr draw account `1150040000`, for the amount applied; Name = Santos Real Estate Partners (vendor) on both lines so it shows on his vendor page. No Bill yet. Skipped if $0. | `arty_advance_applied_usd/_date` set. **Draw ☑**, **Net ☐ "$X owed"**. Split stays unpaid unless nothing is left (then paid automatically). |
 | **2. Net paid** (Net box) | After paying (or when ready to schedule the payroll), clicks **Net paid — create QBO Bill for $X**, picks the Bill date (default today). | **Bill** to Santos Real Estate Partners for the net (Commissions Paid Out), memo "Net commission payment – deal – payment". | `payment_split_net_payment` row (method `payroll`); split **paid** with that date. **Net ☑**. |
 
 After step 2 Mike goes to QBO and schedules the Bill / matches payroll to it. OVIS does not wait for that:
