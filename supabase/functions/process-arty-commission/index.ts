@@ -20,9 +20,8 @@ import {
   qbApiRequest,
   createJournalEntry,
   createBill,
-  createVendorCredit,
-  createBillPayment,
   deleteQboEntity,
+  getBillBalance,
   QBJournalEntry,
   QBJournalEntryLine,
   QBBill,
@@ -490,10 +489,10 @@ serve(async (req) => {
 
     // ========================================================================
     // Two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md)
-    //   apply_advance       -> full-split Bill + VendorCredit (Dr A/P, Cr draw) applied to it by a $0
-    //                          BillPayment. Bill stays open for the net. Split NOT marked paid unless $0 left.
-    //   record_net_payment  -> BillPayment from Operating for the cash paid (partials allowed).
-    //                          Split marked paid when applied + net payments cover it.
+    //   apply_advance       -> "Net Pay": JournalEntry Dr Commissions Paid Out / Cr draw for the amount
+    //                          applied, preview + email. Split NOT marked paid unless $0 is left.
+    //   record_net_payment  -> "Net paid" checked: QBO Bill for the net owed, split marked paid.
+    //                          Mike schedules / pays the Bill in QBO.
     // ========================================================================
     const { data: netRows, error: netErr } = await supabase
       .from('payment_split_net_payment')
@@ -514,21 +513,6 @@ serve(async (req) => {
       advance_applied_date: splitData.arty_advance_applied_date ?? null,
       net_paid: netPaidSoFar,
       remaining: remainingNow,
-      /** Covered in OVIS, but a payroll payment still has to be matched to the Bill in QBO. */
-      pending_payroll_match: !splitData.paid && remainingNow <= 0.005 && (netRows || []).some((r: any) => r.method === 'payroll'),
-    };
-
-    const findSplitBill = async () => {
-      const { data } = await supabase
-        .from('qb_commission_entry')
-        .select('id, qb_entity_id, amount')
-        .eq('payment_split_id', request.payment_split_id)
-        .eq('qb_entity_type', 'Bill')
-        .eq('status', 'created')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return data as { id: string; qb_entity_id: string; amount: number } | null;
     };
 
     const markSplitPaid = async (paidDate: string) => {
@@ -572,7 +556,6 @@ serve(async (req) => {
       // Dry run of step 1: everything step 1 would use, nothing written to QBO or OVIS.
       const vendor = await artyVendor();
       const expense = await findCommissionsPaidOutAccount(connection);
-      const existingBill = await findSplitBill();
       const amount = round2(request.amount ?? defaultAdvance);
       const blocked_by: string[] = [];
       if (splitData.paid) blocked_by.push('Split is already marked paid.');
@@ -586,9 +569,12 @@ serve(async (req) => {
         payment_name: paymentName,
         vendor: { id: vendor.Id, name: vendor.DisplayName },
         would_create: {
-          bill: existingBill ? { reuse_existing: existingBill.qb_entity_id } : { vendor_id: vendor.Id, amount: grossCommission, expense_account: expense },
-          vendor_credit: amount > 0 ? { vendor_id: vendor.Id, amount, account: { id: mapping.qb_credit_account_id, name: mapping.qb_credit_account_name } } : null,
-          bill_payment: amount > 0 ? { vendor_id: vendor.Id, total: 0, links: ['Bill', 'VendorCredit'] } : null,
+          journal_entry: amount > 0 ? {
+            amount,
+            debit: expense,
+            credit: { id: mapping.qb_credit_account_id, name: mapping.qb_credit_account_name },
+          } : null,
+          net_bill_later: { vendor_id: vendor.Id, amount: round2(Math.max(0, grossCommission - amount - netPaidSoFar)), when: 'Net paid is checked' },
         },
         ...twoStepState,
         remaining_after: round2(Math.max(0, grossCommission - amount - netPaidSoFar)),
@@ -611,59 +597,29 @@ serve(async (req) => {
         throw new Error(`Advance applied must be between $0.00 and $${maxAdvance.toFixed(2)} (min of split $${grossCommission.toFixed(2)} and advance balance $${drawBalance.toFixed(2)}).`);
       }
       const txnDate = request.date || todayEastern();
-      const vendor = await artyVendor();
       const expense = await findCommissionsPaidOutAccount(connection);
 
-      // Bill for the FULL split — the advance is applied to it as a credit, the net stays open.
-      let bill = await findSplitBill();
-      if (!bill) {
-        const created = await createBill(connection, {
-          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
-          TxnDate: txnDate,
-          Line: [{
-            Amount: grossCommission,
-            DetailType: 'AccountBasedExpenseLineDetail',
-            AccountBasedExpenseLineDetail: { AccountRef: { value: expense.id, name: expense.name } },
-            Description: `Commission split - ${dealName} - ${paymentName}`,
-          }],
-          PrivateNote: `OVIS: Arty split ${dealName} - ${paymentName}. Full split $${grossCommission.toFixed(2)}; advance offset is applied as a vendor credit, the rest is paid against this Bill.`,
-        });
-        await recordEntry({ qb_entity_type: 'Bill', qb_entity_id: created.Id, qb_doc_number: created.DocNumber || null, amount: grossCommission, transaction_date: txnDate });
-        bill = { id: '', qb_entity_id: created.Id, amount: grossCommission };
-      }
-
-      let vendorCredit: { Id: string; DocNumber?: string } | null = null;
-      let creditPayment: { Id: string } | null = null;
+      // Draw offset: Journal Entry Dr Commissions Paid Out / Cr draw account for the amount applied.
+      // No Bill yet — the net Bill is created when Mike checks "Net paid" (record_net_payment).
+      let journalEntry: { Id: string; DocNumber?: string } | null = null;
       if (amount > 0) {
         const docNumber = await nextOvisDocNumber(supabase);
-        vendorCredit = await createVendorCredit(connection, {
-          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
-          TxnDate: txnDate,
+        const line = (posting: 'Debit' | 'Credit', ref: { value: string; name: string }) => ({
+          Amount: amount,
+          DetailType: 'JournalEntryLineDetail' as const,
+          JournalEntryLineDetail: { PostingType: posting, AccountRef: ref },
+          Description: `Commission (draw offset) - ${dealName} - ${paymentName}`,
+        });
+        journalEntry = await createJournalEntry(connection, {
           DocNumber: docNumber,
-          Line: [{
-            Amount: amount,
-            DetailType: 'AccountBasedExpenseLineDetail',
-            AccountBasedExpenseLineDetail: { AccountRef: { value: mapping.qb_credit_account_id, name: mapping.qb_credit_account_name || '' } },
-            Description: `Draw advance applied - ${dealName} - ${paymentName}`,
-          }],
-          PrivateNote: `OVIS: applies $${amount.toFixed(2)} of Arty's draw advance (balance $${drawBalance.toFixed(2)} -> $${round2(drawBalance - amount).toFixed(2)}) to Bill ${bill.qb_entity_id}.`,
-        });
-        await recordEntry({ qb_entity_type: 'VendorCredit', qb_entity_id: vendorCredit.Id, qb_doc_number: vendorCredit.DocNumber || docNumber, amount, transaction_date: txnDate });
-
-        // $0 BillPayment linking Bill + VendorCredit = apply the credit to the Bill (no cash moves).
-        creditPayment = await createBillPayment(connection, {
-          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
-          PayType: 'Check',
-          CheckPayment: { BankAccountRef: { value: OPERATING_BANK_ACCOUNT_ID } },
-          TotalAmt: 0,
           TxnDate: txnDate,
-          PrivateNote: `OVIS: advance credit applied to Arty split Bill - ${dealName} - ${paymentName}`,
           Line: [
-            { Amount: amount, LinkedTxn: [{ TxnId: bill.qb_entity_id, TxnType: 'Bill' }] },
-            { Amount: amount, LinkedTxn: [{ TxnId: vendorCredit.Id, TxnType: 'VendorCredit' }] },
+            line('Debit', { value: expense.id, name: expense.name }),
+            line('Credit', { value: mapping.qb_credit_account_id, name: mapping.qb_credit_account_name || '' }),
           ],
-        });
-        await recordEntry({ qb_entity_type: 'BillPayment', qb_entity_id: creditPayment.Id, qb_doc_number: null, amount: 0, transaction_date: txnDate });
+          PrivateNote: `OVIS: applies $${amount.toFixed(2)} of Arty's split ${dealName} - ${paymentName} ($${grossCommission.toFixed(2)}) against his draw balance ($${drawBalance.toFixed(2)} -> $${round2(drawBalance - amount).toFixed(2)}). Net still owed: $${round2(grossCommission - amount - netPaidSoFar).toFixed(2)}.`,
+        } as QBJournalEntry);
+        await recordEntry({ qb_entity_type: 'JournalEntry', qb_entity_id: journalEntry.Id, qb_doc_number: journalEntry.DocNumber || docNumber, amount, transaction_date: txnDate });
       }
 
       const { error: upErr } = await supabase
@@ -688,68 +644,62 @@ serve(async (req) => {
         advance_applied_date: txnDate,
         remaining: Math.max(0, remaining),
         marked_paid: autoPaid,
-        bill: { id: bill.qb_entity_id },
-        vendor_credit: vendorCredit ? { id: vendorCredit.Id, doc_number: vendorCredit.DocNumber } : undefined,
-        credit_bill_payment: creditPayment ? { id: creditPayment.Id } : undefined,
+        journal_entry: journalEntry ? { id: journalEntry.Id, doc_number: journalEntry.DocNumber } : undefined,
         email_sent: emailSent,
         remainder_task: task,
       });
     }
 
     if (request.action === 'record_net_payment') {
+      // Mike checks "Net paid": OVIS creates the net Bill in QBO and marks the split paid.
+      // He then schedules / pays that Bill in QBO (payroll match or bill pay) — OVIS does not wait for it.
       if (splitData.paid) throw new Error('This split is already marked paid.');
-      if (advanceAppliedSoFar === null) throw new Error('Apply the advance first (step 1), even if the amount is $0.');
-      const method = request.method;
-      if (!method || !['payroll', 'check', 'ach'].includes(method)) throw new Error('method must be payroll, check or ach');
-      const amount = round2(Number(request.amount));
+      if (advanceAppliedSoFar === null) throw new Error('Run Net Pay first (step 1), even if the draw offset is $0.');
+      const method = request.method || 'payroll';
+      if (!['payroll', 'check', 'ach'].includes(method)) throw new Error('method must be payroll, check or ach');
+      const paidDate = request.date || todayEastern();
+
+      // Nothing left (e.g. a net Bill already exists from the older flow): just mark it paid.
+      if (remainingNow <= 0.005) {
+        await markSplitPaid(paidDate);
+        const task = await remainderTask(0, { completionNote: `Marked paid in OVIS (${paidDate}).` });
+        return json({ success: true, action: 'record_net_payment', ...twoStepState, remaining: 0, marked_paid: true, bill: undefined, remainder_task: task });
+      }
+
+      const amount = round2(request.amount ?? remainingNow);
       if (!(amount > 0) || amount > remainingNow + 0.005) {
         throw new Error(`Net payment must be more than $0.00 and at most the $${remainingNow.toFixed(2)} still owed.`);
       }
-      const paidDate = request.date || todayEastern();
-      const bill = await findSplitBill();
-      if (!bill) throw new Error('No QBO Bill is recorded for this split. Re-run "Apply advance".');
-
-      // Payroll: the cash leaves through the payroll run, which Mike matches to this Bill in QBO himself.
-      // OVIS records the payment only; no BillPayment, the Bill stays open until that match.
-      let payment: { Id: string } | null = null;
-      if (method !== 'payroll') {
-        const vendor = await artyVendor();
-        payment = await createBillPayment(connection, {
-          VendorRef: { value: vendor.Id, name: vendor.DisplayName },
-          PayType: 'Check',
-          CheckPayment: { BankAccountRef: { value: OPERATING_BANK_ACCOUNT_ID } },
-          TotalAmt: amount,
-          TxnDate: paidDate,
-          PrivateNote: `OVIS: net paid to Arty by ${method} - ${dealName} - ${paymentName}`,
-          Line: [{ Amount: amount, LinkedTxn: [{ TxnId: bill.qb_entity_id, TxnType: 'Bill' }] }],
-        });
-        await recordEntry({ qb_entity_type: 'BillPayment', qb_entity_id: payment.Id, qb_doc_number: null, amount, transaction_date: paidDate });
-      }
+      const vendor = await artyVendor();
+      const expense = await findCommissionsPaidOutAccount(connection);
+      const bill = await createBill(connection, {
+        VendorRef: { value: vendor.Id, name: vendor.DisplayName },
+        TxnDate: paidDate,
+        Line: [{
+          Amount: amount,
+          DetailType: 'AccountBasedExpenseLineDetail',
+          AccountBasedExpenseLineDetail: { AccountRef: { value: expense.id, name: expense.name } },
+          Description: `Net commission payment - ${dealName} - ${paymentName}`,
+        }],
+        PrivateNote: `OVIS: net owed to Arty on split ${dealName} - ${paymentName}: split $${grossCommission.toFixed(2)} - draw offset $${advanceAppliedSoFar.toFixed(2)}${netPaidSoFar > 0 ? ` - earlier net $${netPaidSoFar.toFixed(2)}` : ''} = $${amount.toFixed(2)}.`,
+      });
+      await recordEntry({ qb_entity_type: 'Bill', qb_entity_id: bill.Id, qb_doc_number: bill.DocNumber || null, amount, transaction_date: paidDate });
 
       const { error: insErr } = await supabase.from('payment_split_net_payment').insert({
         payment_split_id: request.payment_split_id,
         paid_date: paidDate,
         amount,
         method,
-        qb_bill_payment_id: payment?.Id ?? null,
+        qb_bill_payment_id: null,
         created_by_id: internalUserId,
       });
-      if (insErr) {
-        throw new Error(payment
-          ? `QBO BillPayment ${payment.Id} was created, but the payment could not be recorded in OVIS: ${insErr.message}`
-          : `The payroll payment could not be recorded in OVIS: ${insErr.message}`);
-      }
+      if (insErr) throw new Error(`QBO Bill ${bill.Id} was created, but the net payment could not be recorded in OVIS: ${insErr.message}`);
 
       const remaining = round2(remainingNow - amount);
       const covered = remaining <= 0.005;
-      // Any payroll payment means QBO's Bill only closes when Mike matches it; the cash refresh then marks it paid.
-      const anyPayroll = method === 'payroll' || (netRows || []).some((r: any) => r.method === 'payroll');
-      const fullyPaid = covered && !anyPayroll;
-      if (fullyPaid) await markSplitPaid(paidDate);
-      // The task closes once the net is recorded, payroll included: matching the payroll run to the
-      // Bill in QBO is bookkeeping, shown separately as "Paid via payroll – match in QBO".
+      if (covered) await markSplitPaid(paidDate);
       const task = await remainderTask(Math.max(0, remaining), {
-        completionNote: `Net payment recorded in OVIS (${method}, ${paidDate}).${anyPayroll ? ' Payroll: match the payroll run to the Bill in QBO.' : ''}`,
+        completionNote: `Net Bill ${bill.DocNumber || bill.Id} created in QBO (${paidDate}). Schedule / pay it in QBO.`,
       });
 
       return json({
@@ -758,9 +708,8 @@ serve(async (req) => {
         ...twoStepState,
         net_paid: round2(netPaidSoFar + amount),
         remaining: Math.max(0, remaining),
-        marked_paid: fullyPaid,
-        pending_payroll_match: covered && anyPayroll,
-        bill_payment: payment ? { id: payment.Id } : undefined,
+        marked_paid: covered,
+        bill: { id: bill.Id, doc_number: bill.DocNumber },
         remainder_task: task,
       });
     }
@@ -781,6 +730,26 @@ serve(async (req) => {
           await voidEntry('BillPayment', last.qb_bill_payment_id);
           deleted.push(`BillPayment ${last.qb_bill_payment_id}${r === 'already_gone' ? ' (already gone in QBO)' : ''}`);
         }
+        // Net Bill created by record_net_payment: the newest live Bill on this split for this amount.
+        const { data: netBill } = await supabase
+          .from('qb_commission_entry')
+          .select('qb_entity_id')
+          .eq('payment_split_id', request.payment_split_id)
+          .eq('qb_entity_type', 'Bill')
+          .eq('status', 'created')
+          .eq('amount', Number(last.amount))
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (netBill) {
+          const balance = await getBillBalance(connection, netBill.qb_entity_id);
+          if (balance !== null && balance < Number(last.amount) - 0.005) {
+            throw new Error(`QBO Bill ${netBill.qb_entity_id} already has a payment applied. Remove that payment in QBO first, then undo.`);
+          }
+          const r = await deleteQboEntity(connection, 'Bill', netBill.qb_entity_id);
+          await voidEntry('Bill', netBill.qb_entity_id);
+          deleted.push(`Bill ${netBill.qb_entity_id}${r === 'already_gone' ? ' (already gone in QBO)' : ''}`);
+        }
         const { error: delErr } = await supabase.from('payment_split_net_payment').delete().eq('id', last.id);
         if (delErr) throw new Error(`QBO entry removed, but the OVIS payment row could not be deleted: ${delErr.message}`);
         if (splitData.paid) {
@@ -792,15 +761,15 @@ serve(async (req) => {
       }
 
       if (advanceAppliedSoFar === null) throw new Error('Nothing to undo on this split.');
-      // Step 1 created: Bill, VendorCredit, $0 BillPayment. Delete in reverse link order; void each as we go
+      // Step 1 created a JournalEntry (older splits: Bill, VendorCredit, $0 BillPayment). Delete in reverse link order; void each as we go
       // so a retry after a partial failure picks up where this stopped.
       const { data: created } = await supabase
         .from('qb_commission_entry')
         .select('qb_entity_type, qb_entity_id')
         .eq('payment_split_id', request.payment_split_id)
         .eq('status', 'created')
-        .in('qb_entity_type', ['BillPayment', 'VendorCredit', 'Bill']);
-      const order = ['BillPayment', 'VendorCredit', 'Bill'] as const;
+        .in('qb_entity_type', ['BillPayment', 'VendorCredit', 'Bill', 'JournalEntry']);
+      const order = ['BillPayment', 'VendorCredit', 'Bill', 'JournalEntry'] as const;
       for (const type of order) {
         for (const e of (created || []).filter((x: any) => x.qb_entity_type === type)) {
           const r = await deleteQboEntity(connection, type, e.qb_entity_id);

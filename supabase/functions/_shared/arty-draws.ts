@@ -159,6 +159,13 @@ export interface OpenBill {
   memo: string | null;
 }
 
+/** Split where Net Pay ran (draw offset done) but Net paid isn't checked yet: owed, no QBO Bill yet. */
+export interface PendingNet {
+  label: string;
+  amount: number;
+  since: string | null;
+}
+
 export interface ForecastSplit {
   date: string;          // expected payment date
   amount: number;        // Arty's split
@@ -194,7 +201,7 @@ export interface Statement {
   carried_in: number;
   ytd: { draws: number; draw_count: number; repaid: number; earned: number; ahead: number };
   months: StatementMonth[];
-  owed: { total: number; draws: number; commissions: number; bills: OpenBill[] };
+  owed: { total: number; draws: number; commissions: number; bills: OpenBill[]; pending_net: PendingNet[]; pending_total: number };
   draw_lines: LedgerLine[];
   forecast: ForecastMonth[];
 }
@@ -245,6 +252,8 @@ export function buildStatement(input: {
   /** Commissions Paid Out (Arty) lines for `year`. */
   commissionLines: LedgerLine[];
   openBills: OpenBill[];
+  /** Net owed on splits after Net Pay, before the net Bill exists. */
+  pendingNet?: PendingNet[];
   forecastSplits: ForecastSplit[];
   forecastMonths?: number;
   drawAmount?: number;
@@ -277,6 +286,8 @@ export function buildStatement(input: {
   const draws = input.openBills.filter((b) => b.kind === 'draw');
   const comm = input.openBills.filter((b) => b.kind === 'commission');
   const tot = (bs: OpenBill[]) => r2(bs.reduce((t, b) => t + b.balance, 0));
+  const pending = (input.pendingNet ?? []).filter((n) => n.amount > 0.005);
+  const pendingTotal = r2(pending.reduce((t, n) => t + n.amount, 0));
 
   return {
     year,
@@ -286,7 +297,14 @@ export function buildStatement(input: {
     carried_in: carriedIn,
     ytd: { draws: sum('draws'), draw_count: sum('draw_count'), repaid: sum('repaid'), earned: sum('earned'), ahead: months.length ? months[months.length - 1].ahead_after : r2(-carriedIn) },
     months,
-    owed: { total: tot(input.openBills), draws: tot(draws), commissions: tot(comm), bills: [...input.openBills].sort((a, b) => a.date.localeCompare(b.date)) },
+    owed: {
+      total: r2(tot(input.openBills) + pendingTotal),
+      draws: tot(draws),
+      commissions: tot(comm),
+      bills: [...input.openBills].sort((a, b) => a.date.localeCompare(b.date)),
+      pending_net: pending,
+      pending_total: pendingTotal,
+    },
     draw_lines: drawsY.sort((a, b) => a.date.localeCompare(b.date)),
     forecast: forecastDraws(input.forecastSplits, monthOf(today), input.forecastMonths ?? 12, drawAmount),
   };

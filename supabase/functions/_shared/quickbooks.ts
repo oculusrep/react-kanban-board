@@ -980,7 +980,7 @@ export async function createBillPayment(
  */
 export async function deleteQboEntity(
   connection: QBConnection,
-  type: 'Bill' | 'VendorCredit' | 'BillPayment',
+  type: 'Bill' | 'VendorCredit' | 'BillPayment' | 'JournalEntry',
   id: string
 ): Promise<'deleted' | 'already_gone'> {
   const path = type.toLowerCase()

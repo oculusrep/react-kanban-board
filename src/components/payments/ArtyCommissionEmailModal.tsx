@@ -42,7 +42,6 @@ interface ArtyCommissionProcessResponse {
   advance_applied?: number;
   remaining?: number;
   marked_paid?: boolean;
-  vendor_credit?: { id: string; doc_number?: string };
   error?: string;
 }
 
@@ -218,16 +217,10 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                     <p className="text-green-800 font-medium mb-3">
                       {isApply
                         ? result.marked_paid
-                          ? 'Advance covered the whole split — marked paid.'
-                          : `Advance applied. ${formatCurrency(result.remaining ?? 0)} still owed to Arty.`
+                          ? 'Draw covered the whole split — marked paid.'
+                          : `Draw offset done. ${formatCurrency(result.remaining ?? 0)} net still owed — check Net paid when you pay it to create the QBO Bill.`
                         : 'Commission processed and email sent!'}
                     </p>
-                    {isApply && result.vendor_credit && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-green-700">Vendor credit (applied to Bill):</span>
-                        <span className="font-mono text-green-900">#{result.vendor_credit.doc_number || result.vendor_credit.id}</span>
-                      </div>
-                    )}
                     <div className="space-y-2 text-sm">
                       {result.journal_entry && (
                         <div className="flex justify-between">
@@ -409,14 +402,15 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
 
                 {isApply ? (
                 <div className="bg-blue-50 rounded-lg p-3 mt-4 text-sm text-blue-800">
-                  <strong>Clicking "Apply advance & send" will:</strong>
+                  <strong>Clicking "Net Pay & send" will:</strong>
                   <ul className="list-disc ml-5 mt-1 space-y-1">
-                    <li>Create (or reuse) the QBO Bill to Santos Real Estate Partners for the full split, {formatCurrency(preview.gross_commission)}</li>
                     {Number(applyAmount) > 0 && (
-                      <li>Apply {formatCurrency(Number(applyAmount))} against his advance account as a vendor credit on that Bill — the Bill stays open for {formatCurrency(preview.net_payment)}</li>
+                      <li>Create a QBO journal entry applying {formatCurrency(Number(applyAmount))} to his draw (Commissions Paid Out → Draw Account)</li>
                     )}
                     <li>Send the email above (from your connected Gmail)</li>
-                    <li>{preview.net_payment > 0.005 ? 'Leave the split unpaid until the net is paid (step 2)' : 'Mark the split paid — nothing is left to pay'}</li>
+                    <li>{preview.net_payment > 0.005
+                      ? `Show ${formatCurrency(preview.net_payment)} net owed (Net box unchecked). When you pay it, check Net paid: OVIS creates the QBO Bill and marks the split paid.`
+                      : 'Mark the split paid — nothing is left to pay'}</li>
                   </ul>
                 </div>
                 ) : (
@@ -458,7 +452,7 @@ const ArtyCommissionEmailModal: React.FC<ArtyCommissionEmailModalProps> = ({
                         Sending…
                       </>
                     ) : (
-                      isApply ? 'Apply advance & send' : 'Send & Mark Paid'
+                      isApply ? 'Net Pay & send' : 'Send & Mark Paid'
                     )}
                   </button>
                 </div>

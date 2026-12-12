@@ -35,6 +35,7 @@ import {
   paydayStatuses,
   type DrawRow,
   type ForecastSplit,
+  type PendingNet,
   type LedgerLine,
   type OpenBill,
 } from '../_shared/arty-draws.ts';
@@ -266,7 +267,22 @@ serve(async (req) => {
           label: `${s.payment.deal?.deal_name || 'Deal'} — ${s.payment.payment_name || 'Payment'}`,
         }));
 
-      const statement = buildStatement({ year, today, drawBalanceNow, drawLines, commissionLines, openBills, forecastSplits });
+      // Net Pay run (draw offset applied) but Net paid not checked: owed, no Bill in QBO yet.
+      const { data: pendRows, error: pErr } = await supabase
+        .from('payment_split')
+        .select('id, split_broker_total, arty_advance_applied_usd, arty_advance_applied_date, payment:payment_id(payment_name, deal:deal_id(deal_name)), payment_split_net_payment(amount)')
+        .eq('broker_id', BROKER_IDS.arty)
+        .eq('paid', false)
+        .not('arty_advance_applied_usd', 'is', null);
+      if (pErr) throw new Error(`Could not read Arty's unpaid splits: ${pErr.message}`);
+      const pendingNet: PendingNet[] = ((pendRows || []) as any[]).map((s) => ({
+        label: `${s.payment?.deal?.deal_name || 'Deal'} — ${s.payment?.payment_name || 'Payment'}`,
+        amount: r2(Number(s.split_broker_total) - Number(s.arty_advance_applied_usd)
+          - (s.payment_split_net_payment || []).reduce((t: number, n: any) => t + Number(n.amount || 0), 0)),
+        since: s.arty_advance_applied_date,
+      }));
+
+      const statement = buildStatement({ year, today, drawBalanceNow, drawLines, commissionLines, openBills, pendingNet, forecastSplits });
       return json({
         success: true,
         can_manage: isAdmin,

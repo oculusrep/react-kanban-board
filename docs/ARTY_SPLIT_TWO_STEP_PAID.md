@@ -2,47 +2,55 @@
 
 Replaces the single Paid checkbox / one-shot **Net Pay** on Arty's `payment_split` rows.
 
-## The two steps
+## The two steps (simplified 2026-12-12)
 
-| Step | What it records | QBO | Split `paid`? |
+Mike's model: **Net Pay** does the draw journal entry and emails Arty; **checking Net** creates the net Bill
+and marks the split paid; Mike then schedules / pays that Bill in QBO.
+
+| Step | What Mike does | QBO | OVIS |
 |---|---|---|---|
-| **1. Advance applied** | `payment_split.arty_advance_applied_usd` + `_date`. Default = `min(split, advance balance)`, editable (down to $0). | Bill to Santos Real Estate Partners for the **full split** (Commissions Paid Out). VendorCredit for the applied amount, line on the draw account (`1150040000`) → Dr A/P, Cr draw. A **$0 BillPayment** links the Bill and the VendorCredit, applying the credit. Bill stays open for the net. | No — unless nothing is left, then yes (auto). |
-| **2. Net paid to Arty** | A `payment_split_net_payment` row: date, amount, method (payroll / check / ACH). Partials allowed. | **Check / ACH:** BillPayment from Operating (QBO 256) linked to the Bill. **Payroll:** nothing in QBO — the Bill stays open and Mike matches the payroll transaction to it in QBO, as today. | Check/ACH: yes once applied + net ≥ split. Payroll: shows **"Paid via payroll – match in QBO"**; marked paid by the next QBO cash refresh that sees the Bill at Balance 0. |
+| **1. Net Pay** (Draw box) | Opens the preview, checks the draw offset (default `min(split, draw balance)`, editable down to $0), sends the email. | **Journal Entry** `OVIS-###`: Dr Commissions Paid Out (Santos), Cr draw account `1150040000`, for the amount applied. No Bill yet. Skipped if $0. | `arty_advance_applied_usd/_date` set. **Draw ☑**, **Net ☐ "$X owed"**. Split stays unpaid unless nothing is left (then paid automatically). |
+| **2. Net paid** (Net box) | After paying (or when ready to schedule the payroll), clicks **Net paid — create QBO Bill for $X**, picks the Bill date (default today). | **Bill** to Santos Real Estate Partners for the net (Commissions Paid Out), memo "Net commission payment – deal – payment". | `payment_split_net_payment` row (method `payroll`); split **paid** with that date. **Net ☑**. |
 
-The step-1 email to Arty goes out with step 1 (same template; wording now says the remainder "will be paid to you").
+After step 2 Mike goes to QBO and schedules the Bill / matches payroll to it. OVIS does not wait for that:
+the split is already paid, and the open Bill shows in the Cash tab (step 4) until QBO closes it.
+
+The 2026-12-11 version (full-split Bill + VendorCredit + $0 BillPayment in step 1; step 2 waiting for a
+payroll match on the next QBO refresh) is retired. No split ever used it. `settlePayrollMatchedArtySplits`
+in `_shared/cash-refresh.ts` is left in place; it only affects old payroll rows on unpaid splits.
+
+If step 1 leaves $0 net owed but the split is unpaid (e.g. a net Bill already made by the old one-shot
+flow), the Net step reads **Mark paid** and creates nothing in QBO.
 
 ## Worked example
 
-$10,000 split, Arty's advance balance $4,166.66.
+$10,000 split, draw balance $4,166.66.
 
-1. Apply advance: default `min(10,000, 4,166.66)` = **$4,166.66**, dated 2026-12-11.
-   - QBO: Bill $10,000.00 → VendorCredit $4,166.66 (Cr draw) → $0 BillPayment applies it. Bill open balance **$5,833.34**. Draw balance $4,166.66 → $0.00.
-   - OVIS: split stays unpaid. Cash tab → Owed out: **Arty split owed $5,833.34**, "split $10,000.00 − $4,166.66 advance applied", held N days since the client paid. Available cash now = book balance − owed out (includes the $5,833.34).
-2. Partial: $3,000.00 by payroll on 12-15 → BillPayment $3,000; owed drops to **$2,833.34**.
-3. Final: $2,833.34 → BillPayment; Bill balance $0; split `paid = true`, `paid_date` = that date; drops off Owed out.
+1. Net Pay: JE $4,166.66 (Dr Commissions Paid Out, Cr draw). Draw balance → $0.00. Email sent. Boxes: Draw ☑ $4,166.66 · 12/11, Net ☐ $5,833.34 owed. Cash tab Owed out: **Arty split owed $5,833.34**.
+2. Net paid on 12/15: QBO Bill $5,833.34 dated 12/15; split paid 12/15. Net ☑. Cash tab shows the open QBO Bill until it is paid in QBO.
 
-If the advance had been ≥ $10,000, step 1 applies $10,000, nothing is left, and the split is marked paid automatically.
+Arty's Statement counts step-1-done / step-2-not-yet splits under **Owed to Arty now** as "Net owed — not billed yet".
 
 ## Where it lives
 
-- UI: `src/components/payments/ArtySplitPayPanel.tsx` (drop-in, takes `paymentSplitId`) — used in `BrokerPaymentRow` (Payment Dashboard) and `BrokerSplitEditor` (deal payment tab), where Arty's single Paid box is replaced by two boxes, **Draw** (advance applied: amount · date) and **Net** (paid date, or "$X owed" / "payroll — match in QBO"); clicking either opens the two steps (`ArtyDrawNetBoxes`, 2026-12-12). Also in the Cash tab's `OwedOutPanel` ("Apply advance" / "Pay net").
+- UI: `src/components/payments/ArtySplitPayPanel.tsx` (drop-in, takes `paymentSplitId`) — used in `BrokerPaymentRow` (Payment Dashboard) and `BrokerSplitEditor` (deal payment tab), where Arty's single Paid box is replaced by two boxes, **Draw** (advance applied: amount · date) and **Net** (paid date, or "$X owed"); clicking either opens the two steps (`ArtyDrawNetBoxes`, 2026-12-12). Also in the Cash tab's `OwedOutPanel` ("Apply advance" / "Pay net").
 - Step 1 dialog: `ArtyCommissionEmailModal` with `mode="apply_advance"` (amount + date inputs; email preview re-renders for the amount).
 - Edge function: `process-arty-commission` with `action: 'apply_advance' | 'record_net_payment'`. No `action` = legacy one-shot (JE + net Bill + mark paid), kept for compatibility, no longer called by the UI.
-- QBO helpers: `createVendorCredit`, `createBillPayment`, `getBillBalance` in `_shared/quickbooks.ts`. Every entity created is recorded in `qb_commission_entry` (`Bill`, `VendorCredit`, `BillPayment`).
-- Cash model: `_shared/cashflow/events.ts` step 3. Arty splits with the advance applied are owed `split − applied − net paid`, **regardless of the 90-day lookback**, and are not re-recouped against the advance (QBO's balance already reflects it). The open split Bill is skipped in step 4 while the split is unpaid, so it isn't counted twice. Arty splits before step 1 keep the projected recoup, now labelled "Arty split owed".
+- QBO helpers: `createVendorCredit`, `createBillPayment`, `getBillBalance` in `_shared/quickbooks.ts`. Every entity created is recorded in `qb_commission_entry` (`JournalEntry` for step 1, `Bill` for step 2; older rows may be `VendorCredit` / `BillPayment`).
+- Cash model: `_shared/cashflow/events.ts` step 3. Arty splits with the advance applied are owed `split − applied − net paid`, **regardless of the 90-day lookback**, and are not re-recouped against the advance (QBO's balance already reflects it). Step 2 adds the net row (so step 3 owes $0) and marks the split paid (so step 4 counts the open net Bill) — counted once either way. Arty splits before step 1 keep the projected recoup, now labelled "Arty split owed".
 - Schema: `supabase/migrations/20261211131422_arty_split_two_step_paid.sql`.
 - Tests: `node scripts/run-node-tests.mjs cash` (`tests/cash/artySplitTwoStep.test.ts`).
 
 ## Step 1 waits for the client payment
 
-"Apply advance" is disabled, reading **Waiting on client payment**, until the split's client payment is marked received (`payment.payment_received`). `process-arty-commission` refuses `apply_advance` on the same condition, so the API can't bypass it.
+"Net Pay" is disabled, reading **Waiting on client payment**, until the split's client payment is marked received (`payment.payment_received`). `process-arty-commission` refuses `apply_advance` on the same condition, so the API can't bypass it.
 
 ## Undo last step (admin)
 
 "Undo last step" on the panel (admin only, with a confirm) reverses the most recent step:
 
-- **Last net payment:** deletes its QBO BillPayment (check/ACH; payroll rows have none), deletes the OVIS row, and sets the split back to unpaid if it was paid.
-- **Step 1 (no net payments left):** deletes the $0 BillPayment, then the VendorCredit, then the split Bill in QBO (in that order — the payment links the other two), clears `arty_advance_applied_*`, and sets the split unpaid. His QBO advance balance returns to what it was. The step-1 email already sent to Arty is not recalled.
+- **Net paid:** deletes the net Bill in QBO (refused if QBO already shows a payment on it — remove that first), deletes the OVIS row, and sets the split back to unpaid.
+- **Net Pay (no net rows left):** deletes the step-1 Journal Entry in QBO (older splits: $0 BillPayment, VendorCredit, Bill), clears `arty_advance_applied_*`, and sets the split unpaid. His draw balance returns to what it was. The email already sent to Arty is not recalled.
 
 Each QBO entity is marked `voided` in `qb_commission_entry` as it is deleted, so a retry after a partial failure continues where it stopped. An entity already gone from QBO counts as deleted. Undo is exempt from the Deal Docs gate.
 

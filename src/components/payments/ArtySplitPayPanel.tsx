@@ -67,13 +67,12 @@ export function artyRemaining(s: Pick<SplitState, 'split' | 'advanceApplied' | '
   return round2(s.split - (s.advanceApplied ?? 0) - s.netPayments.reduce((t, p) => t + Number(p.amount), 0));
 }
 
-export type ArtySplitStatus = 'unapplied' | 'owed' | 'payroll_match' | 'paid';
+export type ArtySplitStatus = 'unapplied' | 'owed' | 'paid';
 
-/** Where the split stands. 'payroll_match' = covered in OVIS, waiting for Mike to match payroll to the Bill in QBO. */
+/** Where the split stands: Net Pay not run yet, net owed, or paid (net Bill created in QBO). */
 export function artyStatus(s: SplitState): ArtySplitStatus {
   if (s.paid) return 'paid';
   if (s.advanceApplied === null) return 'unapplied';
-  if (artyRemaining(s) <= 0.005 && s.netPayments.some((p) => p.method === 'payroll')) return 'payroll_match';
   return 'owed';
 }
 
@@ -122,8 +121,7 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
   const [showApplyModal, setShowApplyModal] = useState(false);
 
   const [payDate, setPayDate] = useState(todayLocal());
-  const [payAmount, setPayAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<Method>('payroll');
+  const payMethod: Method = 'payroll';
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [gateBlocked, setGateBlocked] = useState(false);
@@ -140,7 +138,8 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
       if (error || !data?.success) throw new Error(data?.error || error?.message || 'Dry run failed');
       const bits = [
         `QBO vendor: ${data.vendor.name} (Id ${data.vendor.id})`,
-        data.would_create?.bill?.reuse_existing ? `uses Bill ${data.would_create.bill.reuse_existing}` : `new Bill ${money(data.would_create?.bill?.amount ?? 0)}`,
+        data.would_create?.journal_entry ? `JE ${money(data.would_create.journal_entry.amount)} (Dr Commissions Paid Out, Cr draw)` : 'no JE ($0 draw offset)',
+        `net Bill ${money(data.would_create?.net_bill_later?.amount ?? 0)} when Net paid is checked`,
         `advance ${money(data.default_advance ?? 0)}, remaining ${money(data.remaining_after ?? 0)}`,
         ...(data.blocked_by ?? []),
       ];
@@ -151,9 +150,6 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
   };
 
   const { state, loadError, reload: load } = useArtySplitState(paymentSplitId);
-  useEffect(() => {
-    if (state) setPayAmount(artyRemaining(state).toFixed(2));
-  }, [state]);
 
   const afterChange = async () => {
     await load();
@@ -165,8 +161,8 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
     const last = state.netPayments[state.netPayments.length - 1];
     const what = last
       ? `the ${money(last.amount)} ${METHOD_LABEL[last.method]} net payment of ${fmtDate(last.paid_date)}` +
-        (last.qb_bill_payment_id ? ` (deletes QBO BillPayment ${last.qb_bill_payment_id})` : ' (OVIS record only — nothing in QBO)')
-      : `the ${money(state.advanceApplied ?? 0)} advance applied on ${fmtDate(state.advanceAppliedDate)} (deletes the QBO vendor credit, its $0 bill payment and the split Bill; restores his advance balance in QBO). The email already sent to Arty is not recalled`;
+        ' (deletes its unpaid net Bill in QBO and sets the split back to unpaid)'
+      : `the ${money(state.advanceApplied ?? 0)} draw offset of ${fmtDate(state.advanceAppliedDate)} (deletes its QBO journal entry and restores his draw balance). The email already sent to Arty is not recalled`;
     if (!window.confirm(`Undo ${what}?`)) return;
     setBusy(true);
     setErr(null);
@@ -191,12 +187,10 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
 
   const recordNetPayment = async () => {
     if (!state) return;
-    const amount = round2(Number(payAmount));
     const remaining = artyRemaining(state);
-    if (!(amount > 0) || amount > remaining + 0.005) {
-      setErr(`Enter an amount between $0.01 and ${money(remaining)}.`);
-      return;
-    }
+    if (!window.confirm(remaining > 0.005
+      ? `Mark the net paid? OVIS creates a QBO Bill to Arty for ${money(remaining)} dated ${fmtDate(payDate)} and marks this split paid. You then schedule the Bill in QBO.`
+      : 'Mark this split paid? Nothing is left to bill.')) return;
     setBusy(true);
     setErr(null);
     try {
@@ -204,7 +198,6 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
         body: {
           action: 'record_net_payment',
           payment_split_id: paymentSplitId,
-          amount,
           date: payDate,
           method: payMethod,
           ...(gateBlocked && overrideReason.trim().length >= 3 ? { deal_docs_override_reason: overrideReason.trim() } : {}),
@@ -234,7 +227,6 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
   const netPaid = round2(state.split - (state.advanceApplied ?? 0) - remaining);
   const held = daysSince(state.receivedDate);
   const step1Done = state.advanceApplied !== null;
-  const status = artyStatus(state);
 
   const stepBox = (active: boolean): React.CSSProperties => ({
     border: `1px solid ${active ? '#4A6B94' : '#8FA9C8'}`,
@@ -260,17 +252,17 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
       <div className="flex flex-wrap gap-3">
         {/* Step 1 */}
         <div style={stepBox(!step1Done)}>
-          <div className="text-xs font-semibold uppercase tracking-wide" style={{ color: '#4A6B94' }}>1 · Advance applied</div>
+          <div className="text-xs font-semibold uppercase tracking-wide" style={{ color: '#4A6B94' }}>1 · Net Pay (draw offset)</div>
           {step1Done ? (
             <div className="mt-1">
               <span className="font-semibold">{money(state.advanceApplied!)}</span>
               <span className="text-xs" style={{ color: '#4A6B94' }}> on {fmtDate(state.advanceAppliedDate)}</span>
-              <div className="text-xs" style={{ color: '#8FA9C8' }}>Offset against his draw advance — split is not paid by this step.</div>
+              <div className="text-xs" style={{ color: '#8FA9C8' }}>Journal entry against his draw, email sent. Net still to pay.</div>
             </div>
           ) : (
             <div className="mt-1">
               <div className="text-xs" style={{ color: '#4A6B94' }}>
-                Split {money(state.split)}. Default applied = min(split, advance balance).
+                Split {money(state.split)}. Preview the draw offset and net, then send Arty the email.
               </div>
               <button
                 onClick={() => setShowApplyModal(true)}
@@ -281,7 +273,7 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
                   ? { backgroundColor: '#002147', color: '#FFFFFF' }
                   : { backgroundColor: '#FFFFFF', color: '#8FA9C8', border: '1px solid #8FA9C8' }}
               >
-                {state.paymentReceived ? 'Apply advance…' : 'Waiting on client payment'}
+                {state.paymentReceived ? 'Net Pay — preview & email…' : 'Waiting on client payment'}
               </button>
               {userRole === 'admin' && (
                 <button onClick={checkStep1} className="ml-2 mt-1.5 text-xs underline" style={{ color: '#4A6B94' }}>
@@ -296,14 +288,7 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
         {/* Step 2 */}
         <div style={stepBox(step1Done && !state.paid)}>
           <div className="text-xs font-semibold uppercase tracking-wide" style={{ color: '#4A6B94' }}>2 · Net paid to Arty</div>
-          {status === 'payroll_match' ? (
-            <div className="mt-1">
-              <span className="font-semibold" style={{ color: '#A27B5C' }}>Paid via payroll – match in QBO</span>
-              <div className="text-xs" style={{ color: '#4A6B94' }}>
-                Match the payroll transaction to the split Bill in QBO. The split is marked paid on the next QBO refresh once the Bill is closed.
-              </div>
-            </div>
-          ) : state.paid ? (
+          {state.paid ? (
             <div className="mt-1">
               <span className="font-semibold">Paid in full</span>
               <span className="text-xs" style={{ color: '#4A6B94' }}> {fmtDate(state.paidDate)}</span>
@@ -321,20 +306,8 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
               {step1Done ? (
                 <div className="flex flex-wrap items-end gap-2 mt-1.5">
                   <label className="text-xs" style={{ color: '#4A6B94' }}>
-                    Date
+                    Bill date
                     <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className="block border rounded px-1 py-0.5 text-xs" style={{ borderColor: '#8FA9C8', backgroundColor: '#FFFFFF', color: '#002147' }} />
-                  </label>
-                  <label className="text-xs" style={{ color: '#4A6B94' }}>
-                    Amount
-                    <input type="number" step="0.01" min="0.01" max={remaining} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="block border rounded px-1 py-0.5 text-xs w-24 text-right" style={{ borderColor: '#8FA9C8', backgroundColor: '#FFFFFF', color: '#002147' }} />
-                  </label>
-                  <label className="text-xs" style={{ color: '#4A6B94' }}>
-                    Method
-                    <select value={payMethod} onChange={(e) => setPayMethod(e.target.value as Method)} className="block border rounded px-1 py-0.5 text-xs" style={{ borderColor: '#8FA9C8', backgroundColor: '#FFFFFF', color: '#002147' }}>
-                      <option value="payroll">Payroll</option>
-                      <option value="check">Check</option>
-                      <option value="ach">ACH</option>
-                    </select>
                   </label>
                   <button
                     onClick={() => void recordNetPayment()}
@@ -342,16 +315,14 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
                     className="px-3 py-1 text-xs font-medium rounded disabled:opacity-50"
                     style={{ backgroundColor: '#002147', color: '#FFFFFF' }}
                   >
-                    {busy ? 'Recording…' : Number(payAmount) < remaining - 0.005 ? 'Record partial payment' : 'Mark net paid'}
+                    {busy ? 'Creating…' : remaining > 0.005 ? `Net paid — create QBO Bill for ${money(remaining)}` : 'Mark paid'}
                   </button>
-                  {payMethod === 'payroll' && (
-                    <div className="w-full text-xs" style={{ color: '#8FA9C8' }}>
-                      Payroll: recorded in OVIS only. The QBO Bill stays open for you to match to the payroll transaction.
-                    </div>
-                  )}
+                  <div className="w-full text-xs" style={{ color: '#8FA9C8' }}>
+                    Marks the split paid in OVIS. Then schedule / pay the Bill in QBO (payroll match or bill pay).
+                  </div>
                 </div>
               ) : (
-                <div className="text-xs mt-1" style={{ color: '#8FA9C8' }}>Apply the advance first (even if $0).</div>
+                <div className="text-xs mt-1" style={{ color: '#8FA9C8' }}>Run Net Pay first (even if the draw offset is $0).</div>
               )}
             </div>
           )}
@@ -360,9 +331,7 @@ export const ArtySplitPayPanel: React.FC<ArtySplitPayPanelProps> = ({ paymentSpl
               {state.netPayments.map((p) => (
                 <li key={p.id}>
                   {fmtDate(p.paid_date)} · {money(p.amount)} · {METHOD_LABEL[p.method]}
-                  {p.qb_bill_payment_id
-                    ? <span style={{ color: '#8FA9C8' }}> · QBO BillPayment {p.qb_bill_payment_id}</span>
-                    : p.method === 'payroll' && <span style={{ color: '#8FA9C8' }}> · OVIS only (payroll)</span>}
+                  {p.qb_bill_payment_id && <span style={{ color: '#8FA9C8' }}> · QBO BillPayment {p.qb_bill_payment_id}</span>}
                 </li>
               ))}
             </ul>
@@ -411,7 +380,6 @@ export const ArtyDrawNetBoxes: React.FC<{ state: SplitState | null; onClick: () 
   const netDone = status === 'paid';
   const netSub = !state ? '…'
     : status === 'paid' ? `Paid${state.paidDate ? ' ' + shortDate(state.paidDate) : ''}`
-    : status === 'payroll_match' ? 'payroll — match in QBO'
     : status === 'owed' ? `${money(remaining)} owed`
     : '—';
   const mark = (done: boolean, warn = false) => (
@@ -439,7 +407,7 @@ export const ArtyDrawNetBoxes: React.FC<{ state: SplitState | null; onClick: () 
         </span>
       </span>
       <span className="flex items-center gap-1.5">
-        {mark(netDone, status === 'owed' || status === 'payroll_match')}
+        {mark(netDone, status === 'owed')}
         <span className="text-xs">
           <span className="font-medium" style={{ color: '#002147' }}>Net</span>
           <span className="block" style={{ color: status === 'owed' ? '#A27B5C' : '#4A6B94' }}>{netSub}</span>

@@ -154,3 +154,15 @@ test('cash model: a skipped payday has no Arty draw outflow', () => {
   assert.ok(!draws.includes('2027-01-15'), 'skipped payday must not be an outflow');
   assert.ok(draws.includes('2027-01-31'));
 });
+
+test('statement: net owed after Net Pay (no Bill yet) counts in owed', () => {
+  const st = buildStatement({
+    year: 2026, today: '2026-12-12', drawBalanceNow: 0, drawLines: [], commissionLines: [],
+    openBills: [{ bill_id: '1', doc_number: null, date: '2026-12-01', balance: 100, total: 100, kind: 'commission', memo: null }],
+    pendingNet: [{ label: 'Deal — Payment 1', amount: 250.5, since: '2026-12-10' }, { label: 'zero', amount: 0, since: null }],
+    forecastSplits: [],
+  });
+  assert.equal(st.owed.pending_total, 250.5);
+  assert.equal(st.owed.pending_net.length, 1);
+  assert.equal(st.owed.total, 350.5);
+});

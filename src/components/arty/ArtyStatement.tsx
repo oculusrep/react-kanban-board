@@ -154,7 +154,9 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
             <Tile label="Draw balance to repay" value={money(Math.max(0, s.draw_balance_now))}
               sub={s.draw_balance_now > 0.005 ? 'Comes out of future commissions' : s.draw_balance_now < -0.005 ? `Credit of ${money(-s.draw_balance_now)} in Arty's favor` : 'Paid off'} />
             <Tile label="Owed to Arty now" value={money(s.owed.total)}
-              sub={s.owed.total > 0.005 ? `${s.owed.bills.length} open Bill${s.owed.bills.length === 1 ? '' : 's'} — see below` : 'Nothing open'} />
+              sub={s.owed.total > 0.005
+                ? [s.owed.bills.length ? `${s.owed.bills.length} open Bill${s.owed.bills.length === 1 ? '' : 's'}` : '', (s.owed.pending_net?.length ?? 0) ? `${s.owed.pending_net.length} net not billed yet` : ''].filter(Boolean).join(' · ') + ' — see below'
+                : 'Nothing open'} />
             <Tile label={`Ahead / behind for ${s.year}`} value={signed(s.ytd.ahead)}
               sub="Commissions earned − draws taken, after the balance carried in" accent={s.ytd.ahead < -0.005 ? C.terracotta : undefined} />
             <Tile label={`Draws taken in ${s.year}`} value={money(s.ytd.draws)}
@@ -212,6 +214,21 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
             </Card>
           )}
 
+          {/* Net owed after Net Pay, before the net Bill exists */}
+          {(s.owed.pending_net?.length ?? 0) > 0 && (
+            <Card title="Net owed — not billed yet (check Net paid on the split to create the Bill)">
+              <Table head={['Since', 'Split', 'Net owed']} right={[2]}>
+                {s.owed.pending_net.map((n, i) => (
+                  <tr key={i} className="border-t" style={{ borderColor: C.slate }}>
+                    <td className="py-2 pr-3">{n.since ? fmtDate(n.since) : '—'}</td>
+                    <td className="py-2 pr-3">{n.label}</td>
+                    <td className="py-2 text-right" style={{ color: C.steel }}>{money(n.amount)}</td>
+                  </tr>
+                ))}
+              </Table>
+            </Card>
+          )}
+
           {/* Owed: what to match in payroll */}
           <Card title="Open Bills to Arty (match these in payroll)">
             {s.owed.bills.length === 0 ? (
@@ -233,7 +250,7 @@ export function ArtyStatement({ year: initialYear }: ArtyStatementProps) {
                 ))}
                 <tr className="border-t font-medium" style={{ borderColor: C.slate }}>
                   <td className="py-2" colSpan={4}>Total</td>
-                  <td className="py-2 text-right">{money(s.owed.total)}</td>
+                  <td className="py-2 text-right">{money(s.owed.total - (s.owed.pending_total ?? 0))}</td>
                 </tr>
               </Table>
             )}
