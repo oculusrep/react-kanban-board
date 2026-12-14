@@ -17,8 +17,9 @@ the editor), with:
 | 2027 vs 2026 Actual | 2027 budget − 2026 actual (annual view) |
 
 - **Annual totals / Monthly** toggle. Monthly shows, for each month, 2026 Bud · 2026 Act · Var · 2027 Bud, then a Total group.
-- **Highlights:** terracotta = 2026 actual more than 10% over budget (lines with spend and *no* budget are included and badged "No budget");
-  steel blue = has a 2027 budget but $0 actual in 2026. Filter buttons show only one kind.
+- **Highlights (three separate flags, one filter button each):** terracotta = has a 2026 budget and actual ran more than
+  10% over it; faint terracotta, dashed "No 2026 budget" badge = spend with no 2026 budget at all (kept apart so the
+  ~26 small unbudgeted lines don't drown the real overruns); steel blue = has a 2027 budget but $0 actual in 2026.
 - **Totals:** per section and grand total for every column; cards for 2027 budget vs 2026 actual and vs 2026 budget;
   a reconciliation of the lines to the P&L's own Total Expenses + Total Other Expenses, listing any P&L line
   whose account id is not in `qb_account` (those are shown, never silently dropped).
@@ -66,3 +67,10 @@ supabase functions deploy ovis-mcp
 ```
 
 No migration.
+
+### Creating lines for unbudgeted spend
+
+Lines flagged "No 2026 budget" that also have no 2027 budget get a **+ Create 2027 line** button. It opens the 2027
+annual cell prefilled with the 2026 actual (rounded); edit it, Enter saves a new 2027 `account_budget` row (spread
+evenly over the months), Esc cancels. Nothing is written until you confirm. It creates **2027** lines only — the
+2026 budget is not changed by this view. Any line's 2027 cell can also be typed into directly; that creates the row too.

@@ -49,7 +49,7 @@ export interface ComparisonLine {
   budget_plan_year_total: number;
   budget_plan_year_row_id: string | null;
   flags: {
-    /** actual is more than 10% over the full-year budget (or there is spend with no budget) */
+    /** has a year_actual budget, and actual is more than 10% over it */
     over_budget_10pct: boolean;
     /** there is spend but no year_actual budget at all */
     unbudgeted: boolean;
@@ -258,7 +258,7 @@ export async function buildBudgetComparison(
       budget_plan_year_total: bpTotal,
       budget_plan_year_row_id: budP.get(id)?.id ?? null,
       flags: {
-        over_budget_10pct: actualTotal > 0 && actualTotal > baTotal * 1.1,
+        over_budget_10pct: baTotal > 0 && actualTotal > baTotal * 1.1,
         unbudgeted: actualTotal > 0 && baTotal === 0,
         planned_with_no_actual: bpTotal !== 0 && actualTotal === 0,
       },

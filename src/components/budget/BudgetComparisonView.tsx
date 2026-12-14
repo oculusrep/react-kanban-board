@@ -51,7 +51,7 @@ interface Node {
   children: Node[];
 }
 
-type Filter = 'all' | 'over' | 'planned_no_actual';
+type Filter = 'all' | 'over' | 'unbudgeted' | 'planned_no_actual';
 type Mode = 'annual' | 'monthly';
 
 const fmt = (n: number) =>
@@ -160,7 +160,9 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
   const lines = data?.lines ?? [];
   const visibleIds = useMemo(() => {
     if (filter === 'all') return null;
-    return new Set(lines.filter((l) => (filter === 'over' ? l.flags.over_budget_10pct : l.flags.planned_with_no_actual)).map((l) => l.qb_account_id));
+    const pick = (l: Line) =>
+      filter === 'over' ? l.flags.over_budget_10pct : filter === 'unbudgeted' ? l.flags.unbudgeted : l.flags.planned_with_no_actual;
+    return new Set(lines.filter(pick).map((l) => l.qb_account_id));
   }, [lines, filter]);
 
   const sections = useMemo(() => (['Expense', 'Other Expense'] as const)
@@ -170,6 +172,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
   const grand = useMemo(() => sumLines(lines), [lines]);
   const counts = useMemo(() => ({
     over: lines.filter((l) => l.flags.over_budget_10pct).length,
+    unbudgeted: lines.filter((l) => l.flags.unbudgeted).length,
     planned: lines.filter((l) => l.flags.planned_with_no_actual).length,
   }), [lines]);
 
@@ -193,6 +196,14 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
     setEditing({ id: line.qb_account_id, field });
     const v = field === 'annual' ? line.budget_plan_year_total : line.budget_plan_year[field];
     setEditValue(String(v));
+  };
+
+  // "Create budget line" for spend with no budget: opens the year_budget annual cell prefilled with the
+  // year_actual actual (rounded). Nothing is written until Enter / click-away; Esc cancels.
+  const startCreate = (line: Line) => {
+    setMode('annual');
+    setEditing({ id: line.qb_account_id, field: 'annual' });
+    setEditValue(String(Math.round(line.actual_total)));
   };
 
   const commitEdit = (line: Line) => {
@@ -249,6 +260,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
   const rowStyle = (line?: Line) => {
     if (!line) return {};
     if (line.flags.over_budget_10pct) return { backgroundColor: 'rgba(162,123,92,0.10)', boxShadow: `inset 3px 0 0 ${C.terracotta}` };
+    if (line.flags.unbudgeted) return { backgroundColor: 'rgba(162,123,92,0.05)', boxShadow: `inset 3px 0 0 ${C.terracotta}80` };
     if (line.flags.planned_with_no_actual) return { backgroundColor: 'rgba(74,107,148,0.08)', boxShadow: `inset 3px 0 0 ${C.steel}` };
     return {};
   };
@@ -257,8 +269,24 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
     <>
       {line.flags.over_budget_10pct && (
         <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded" style={{ border: `1px solid ${C.terracotta}`, color: C.terracotta }}>
-          {line.flags.unbudgeted ? 'No budget' : '>10% over'}
+          &gt;10% over
         </span>
+      )}
+      {line.flags.unbudgeted && (
+        <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded" style={{ border: `1px dashed ${C.terracotta}`, color: C.terracotta }}>
+          No {yearActual} budget
+        </span>
+      )}
+      {line.flags.unbudgeted && line.budget_plan_year_total === 0 && !(editing?.id === line.qb_account_id) && (
+        <button
+          type="button"
+          onClick={() => startCreate(line)}
+          className="ml-2 text-[10px] px-1.5 py-0.5 rounded"
+          style={{ backgroundColor: C.midnight, color: '#FFFFFF' }}
+          title={`Creates a ${yearBudget} budget line, prefilled with the ${yearActual} actual. Edit the amount, Enter to save, Esc to cancel.`}
+        >
+          + Create {yearBudget} line
+        </button>
       )}
       {line.flags.planned_with_no_actual && (
         <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded" style={{ border: `1px solid ${C.steel}`, color: C.steel }}>
@@ -381,6 +409,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
           {([
             ['all', 'All lines'],
             ['over', `>10% over budget (${counts.over})`],
+            ['unbudgeted', `Spend, no ${yearActual} budget (${counts.unbudgeted})`],
             ['planned_no_actual', `${yearBudget} budget, $0 ${yearActual} actual (${counts.planned})`],
           ] as [Filter, string][]).map(([f, label]) => (
             <button
