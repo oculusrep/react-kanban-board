@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, Fragment } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
 import { CopyBudgetYearModal } from '../components/budget/CopyBudgetYearModal';
+import { BudgetComparisonView } from '../components/budget/BudgetComparisonView';
 import { useAuth } from "../contexts/AuthContext";
 import {
   ArrowLeft,
@@ -113,6 +114,8 @@ export default function BudgetManagePage() {
   const [showAllAccounts, setShowAllAccounts] = useState(false);
   const [showCopyYear, setShowCopyYear] = useState(false);
   const [copiedToYear, setCopiedToYear] = useState<number | null>(null);
+  // 'planning' = side-by-side comparison: this year's budget vs QBO actuals vs next year's budget
+  const [pageView, setPageView] = useState<'editor' | 'planning'>('editor');
 
   // Collapsed sections
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
@@ -551,10 +554,29 @@ export default function BudgetManagePage() {
               Back to P&L
             </button>
             <h1 className="text-2xl font-bold text-gray-900">
-              Budget Manager - {budgetYear}
+              {pageView === 'planning' ? `${currentYear + 1} Planning` : `Budget Manager - ${budgetYear}`}
             </h1>
+            <div className="flex items-center rounded-lg overflow-hidden" style={{ border: '1px solid #8FA9C8' }}>
+              {([['editor', 'Budget editor'], ['planning', `${currentYear + 1} Planning`]] as const).map(([v, label]) => (
+                <button
+                  key={v}
+                  onClick={() => {
+                    if (v === pageView) return;
+                    if (v === 'planning' && hasChanges && !window.confirm('You have unsaved budget edits. Discard them and open Planning?')) return;
+                    setPageView(v);
+                    // Planning saves next year's lines directly; reload so the editor never overwrites them with stale values.
+                    if (v === 'editor') fetchData();
+                  }}
+                  className="px-3 py-1.5 text-sm"
+                  style={pageView === v ? { backgroundColor: '#002147', color: '#FFFFFF' } : { backgroundColor: '#FFFFFF', color: '#4A6B94' }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
+          {pageView === 'editor' && (
           <div className="flex items-center gap-4">
             {/* Year Selector */}
             <div className="flex items-center gap-2">
@@ -645,7 +667,12 @@ export default function BudgetManagePage() {
               {saving ? 'Saving...' : 'Save'}
             </button>
           </div>
+          )}
         </div>
+
+        {pageView === 'planning' ? (
+          <BudgetComparisonView yearActual={currentYear} yearBudget={currentYear + 1} />
+        ) : (<>
 
         {/* Message */}
         {message && (
@@ -1233,6 +1260,7 @@ export default function BudgetManagePage() {
           </div>
           </>
         )}
+        </>)}
       </div>
       {showCopyYear && (
         <CopyBudgetYearModal
