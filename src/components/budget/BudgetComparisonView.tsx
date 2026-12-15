@@ -324,13 +324,20 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
 
   const varianceStyle = (v: number) => ({ color: v > 0 ? C.terracotta : C.steel });
 
-  const rowStyle = (line?: Line) => {
-    if (!line) return {};
-    if (line.flags.over_budget_10pct) return { backgroundColor: 'rgba(162,123,92,0.10)', boxShadow: `inset 3px 0 0 ${C.terracotta}` };
-    if (line.flags.unbudgeted) return { backgroundColor: 'rgba(162,123,92,0.05)', boxShadow: `inset 3px 0 0 ${C.terracotta}80` };
-    if (line.flags.planned_with_no_actual) return { backgroundColor: 'rgba(74,107,148,0.08)', boxShadow: `inset 3px 0 0 ${C.steel}` };
-    return {};
+  // Opaque row tints (terracotta / steel blended over white), so the frozen Account column never shows
+  // the cells scrolling underneath it.
+  const rowTint = (line?: Line): { bg: string; accent: string | null } => {
+    if (line?.flags.over_budget_10pct) return { bg: '#F6F2EF', accent: C.terracotta };
+    if (line?.flags.unbudgeted) return { bg: '#FBF8F6', accent: '#C9AE98' };
+    if (line?.flags.planned_with_no_actual) return { bg: '#F0F3F7', accent: C.steel };
+    return { bg: '#FFFFFF', accent: null };
   };
+  const rowStyle = (line?: Line) => ({ backgroundColor: rowTint(line).bg });
+  // Frozen first column: opaque background, flag accent on the left, divider + soft shadow on the right.
+  const stickyStyle = (bg: string, accent: string | null = null) => ({
+    backgroundColor: bg,
+    boxShadow: `${accent ? `inset 3px 0 0 ${accent}, ` : ''}inset -1px 0 0 ${C.slate}, 4px 0 6px -4px rgba(0,33,71,0.25)`,
+  });
 
   const badges = (line: Line) => (
     <>
@@ -410,7 +417,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
     if (node.children.length === 0 && node.line) {
       out.push(
         <tr key={node.path} className="border-t border-gray-100" style={rowStyle(node.line)}>
-          <td className="py-1.5 pr-2 sticky left-0 bg-inherit" style={{ ...pad, color: C.midnight, backgroundColor: 'inherit' }}>
+          <td className="py-1.5 pr-2 sticky left-0 z-[5]" style={{ ...pad, color: C.midnight, ...stickyStyle(rowTint(node.line).bg, rowTint(node.line).accent) }}>
             {node.name}{badges(node.line)}
           </td>
           {cells(sumLines([node.line]), node.line)}
@@ -422,7 +429,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
     const isCollapsed = collapsed.has(key);
     out.push(
       <tr key={node.path} className="border-t border-gray-200" style={{ backgroundColor: C.page }}>
-        <td className="py-1.5 pr-2 sticky left-0 font-medium" style={{ ...pad, color: C.midnight, backgroundColor: C.page }}>
+        <td className="py-1.5 pr-2 sticky left-0 z-[5] font-medium" style={{ ...pad, color: C.midnight, ...stickyStyle(C.page) }}>
           <button
             type="button"
             className="inline-flex items-center gap-1"
@@ -441,7 +448,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
       const directPad = { paddingLeft: `${(node.depth + 1) * 18 + 8}px` };
       out.push(
         <tr key={`${node.path}::direct`} className="border-t border-gray-100" style={rowStyle(node.line)}>
-          <td className="py-1.5 pr-2 sticky left-0 italic" style={{ ...directPad, color: C.midnight, backgroundColor: 'inherit' }}>
+          <td className="py-1.5 pr-2 sticky left-0 z-[5] italic" style={{ ...directPad, color: C.midnight, ...stickyStyle(rowTint(node.line).bg, rowTint(node.line).accent) }}>
             {node.name} (direct){badges(node.line)}
           </td>
           {cells(sumLines([node.line]), node.line)}
@@ -516,12 +523,12 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
       {loading && !data ? (
         <div className="py-16 text-center text-gray-500">Loading QuickBooks P&amp;L…</div>
       ) : data && (
-        <div className="bg-white rounded-lg shadow overflow-x-auto" style={{ border: `1px solid ${C.slate}` }}>
+        <div className="bg-white rounded-lg shadow overflow-auto max-h-[calc(100vh-200px)]" style={{ border: `1px solid ${C.slate}` }}>
           <table className="min-w-full text-sm">
-            <thead>
+            <thead className="sticky top-0 z-20">
               {mode === 'monthly' && (
                 <tr style={{ backgroundColor: C.midnight, color: '#FFFFFF' }}>
-                  <th className="sticky left-0 z-10" style={{ backgroundColor: C.midnight }} />
+                  <th className="sticky left-0 z-30" style={stickyStyle(C.midnight)} />
                   {MONTHS.map((_, i) => (
                     <th key={i} colSpan={4} className="px-2 py-1 text-center font-medium" style={{ borderLeft: `1px solid ${C.slate}` }}>
                       {monthHeader(i)}
@@ -531,7 +538,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
                 </tr>
               )}
               <tr style={{ backgroundColor: C.page, color: C.midnight }}>
-                <th className="sticky left-0 z-10 px-2 py-2 text-left font-semibold min-w-[260px]" style={{ backgroundColor: C.page }}>Account</th>
+                <th className="sticky left-0 z-30 px-2 py-2 text-left font-semibold min-w-[260px]" style={stickyStyle(C.page)}>Account</th>
                 {mode === 'annual' ? (
                   <>
                     <th className="px-2 py-2 text-right font-semibold">{yearActual} Budget</th>
@@ -569,13 +576,14 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
                 return (
                   <Fragment key={section.title}>
                     <tr style={{ backgroundColor: C.midnight, color: '#FFFFFF' }}>
-                      <td colSpan={colCount} className="px-2 py-1.5 font-semibold sticky left-0" style={{ backgroundColor: C.midnight }}>{section.title}</td>
+                      <td className="px-2 py-1.5 font-semibold sticky left-0 z-[5]" style={stickyStyle(C.midnight)}>{section.title}</td>
+                      <td colSpan={colCount - 1} />
                     </tr>
                     {rows.length ? rows : (
                       <tr><td colSpan={colCount} className="px-4 py-3 text-gray-400">No lines match this filter.</td></tr>
                     )}
                     <tr className="border-t-2" style={{ borderColor: C.slate }}>
-                      <td className="px-2 py-1.5 font-semibold sticky left-0 bg-white" style={{ color: C.midnight }}>Total {section.title}</td>
+                      <td className="px-2 py-1.5 font-semibold sticky left-0 z-[5]" style={{ color: C.midnight, ...stickyStyle('#FFFFFF') }}>Total {section.title}</td>
                       {cells(s, undefined, true)}
                     </tr>
                   </Fragment>
@@ -584,7 +592,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
             </tbody>
             <tfoot>
               <tr style={{ backgroundColor: C.page, borderTop: `2px solid ${C.midnight}` }}>
-                <td className="px-2 py-2 font-bold sticky left-0" style={{ color: C.midnight, backgroundColor: C.page }}>Total (all expense lines)</td>
+                <td className="px-2 py-2 font-bold sticky left-0 z-[5]" style={{ color: C.midnight, ...stickyStyle(C.page) }}>Total (all expense lines)</td>
                 {cells(grand, undefined, true)}
               </tr>
             </tfoot>
