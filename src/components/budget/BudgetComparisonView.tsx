@@ -149,9 +149,11 @@ function movePlanFocus(from: HTMLInputElement, dir: 'down' | 'up' | 'next' | 'pr
  * Always-visible 2027 budget input. Saves when the value changed and you press Enter / Tab / an arrow
  * key or click away; Enter and arrows move down/up the column, Tab moves right (Shift reverses). Esc reverts.
  */
-function PlanInput({ value, onCommit, lineId, col, saving, prefill, wide }: {
+function PlanInput({ value, onCommit, onFillRow, lineId, col, saving, prefill, wide }: {
   value: number;
   onCommit: (v: number) => void;
+  /** Monthly cells only: copy this cell's amount into all 12 months of the row. */
+  onFillRow?: (v: number) => void;
   lineId: string;
   col: string;
   saving: boolean;
@@ -159,6 +161,7 @@ function PlanInput({ value, onCommit, lineId, col, saving, prefill, wide }: {
   wide?: boolean;
 }) {
   const [draft, setDraft] = useState(plain(value));
+  const [hasFocus, setHasFocus] = useState(false);
   const focused = useRef(false);
   const lastCommitted = useRef<number | null>(null);
   const ref = useRef<HTMLInputElement>(null);
@@ -183,8 +186,16 @@ function PlanInput({ value, onCommit, lineId, col, saving, prefill, wide }: {
     }
   };
 
+  const fill = () => {
+    if (!onFillRow) return;
+    const v = parseAmount(draft);
+    lastCommitted.current = v; // the fill saves this cell too; don't save it again on blur
+    onFillRow(v);
+  };
+
   const dirty = parseAmount(draft) !== value && lastCommitted.current === null;
   return (
+    <span className="relative inline-block">
     <input
       ref={ref}
       data-plan-cell=""
@@ -194,11 +205,15 @@ function PlanInput({ value, onCommit, lineId, col, saving, prefill, wide }: {
       inputMode="decimal"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onFocus={(e) => { focused.current = true; e.target.select(); }}
-      onBlur={() => { focused.current = false; commit(); }}
+      onFocus={(e) => { focused.current = true; setHasFocus(true); e.target.select(); }}
+      onBlur={() => { focused.current = false; setHasFocus(false); commit(); }}
       onKeyDown={(e) => {
         const el = e.currentTarget;
-        if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && onFillRow) {
+          e.preventDefault();
+          fill();
+          movePlanFocus(el, 'down');
+        } else if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault();
           commit();
           movePlanFocus(el, e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? 'up' : 'down');
@@ -217,8 +232,25 @@ function PlanInput({ value, onCommit, lineId, col, saving, prefill, wide }: {
         color: C.midnight,
         opacity: saving ? 0.5 : 1,
       }}
-      title="Type an amount. Enter saves and moves down, Tab saves and moves right, Esc reverts."
+      title={onFillRow
+        ? 'Type an amount. Enter saves and moves down, Tab moves right, Ctrl/⌘+Enter (or ⇉) copies it to all 12 months, Esc reverts.'
+        : 'Type an amount. Enter saves and moves down, Tab saves and moves right, Esc reverts.'}
     />
+    {onFillRow && hasFocus && (
+      <button
+        type="button"
+        tabIndex={-1}
+        // mousedown would blur the input first and save just this month; keep focus so one save covers the row
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={fill}
+        className="absolute -bottom-5 right-0 z-10 whitespace-nowrap text-[10px] px-1.5 py-0.5 rounded shadow"
+        style={{ backgroundColor: C.midnight, color: '#FFFFFF' }}
+        title="Copy this amount to all 12 months of this row (Ctrl/⌘+Enter)"
+      >
+        ⇉ all 12 months
+      </button>
+    )}
+    </span>
   );
 }
 
@@ -242,6 +274,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
       });
       if (fnError) throw fnError;
       if (res?.error) throw new Error(res.error);
+      linePlans.current.clear();
       setData(res as Comparison);
     } catch (e: any) {
       setError(e?.message || 'Failed to load the budget comparison');
@@ -271,21 +304,35 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
     planned: lines.filter((l) => l.flags.planned_with_no_actual).length,
   }), [lines]);
 
-  const savePlan = async (line: Line, plan: number[]) => {
+  // Saves for one line run in order (a fast Tab, Tab, Tab must not let an older write land last), and the
+  // screen updates at once, so the next edit on the row always builds on the previous one.
+  const saveQueues = useRef(new Map<string, Promise<void>>());
+  const linePlans = useRef(new Map<string, number[]>());
+
+  const savePlan = (line: Line, plan: number[]) => {
     const id = line.qb_account_id;
+    linePlans.current.set(id, plan);
+    setData((d) => d && { ...d, lines: d.lines.map((l) => (l.qb_account_id === id ? withPlan(l, plan) : l)) });
     setSavingIds((s) => new Set(s).add(id));
     setMessage(null);
-    const row: Record<string, unknown> = { qb_account_id: line.qb_account_id, year: yearBudget };
+    const row: Record<string, unknown> = { qb_account_id: id, year: yearBudget };
     MONTHS.forEach((m, i) => { row[m] = plan[i]; });
-    // Upsert writes only the month columns, so notes / is_recurring on an existing row stay as they are.
-    const { error: saveError } = await supabase.from('account_budget').upsert(row, { onConflict: 'qb_account_id,year' });
-    setSavingIds((s) => { const n = new Set(s); n.delete(id); return n; });
-    if (saveError) {
-      setMessage({ type: 'error', text: `Not saved — ${line.name}: ${saveError.message}` });
-      return;
-    }
-    setData((d) => d && { ...d, lines: d.lines.map((l) => (l.qb_account_id === line.qb_account_id ? withPlan(l, plan) : l)) });
-    setMessage({ type: 'success', text: `Saved ${yearBudget} budget for ${line.name}: ${fmt(total(plan))}` });
+    const prev = saveQueues.current.get(id) ?? Promise.resolve();
+    const next = prev.then(async () => {
+      // Upsert writes only the month columns, so notes / is_recurring on an existing row stay as they are.
+      const { error: saveError } = await supabase.from('account_budget').upsert(row, { onConflict: 'qb_account_id,year' });
+      if (saveError) {
+        setMessage({ type: 'error', text: `Not saved — ${line.name}: ${saveError.message}. Reloading what is saved.` });
+        linePlans.current.delete(id);
+        load();
+        return;
+      }
+      if (saveQueues.current.get(id) === next) {
+        setSavingIds((s) => { const n = new Set(s); n.delete(id); return n; });
+        setMessage({ type: 'success', text: `Saved ${yearBudget} budget for ${line.name}: ${fmt(total(plan))}` });
+      }
+    });
+    saveQueues.current.set(id, next);
   };
 
   // "Create budget line" for spend with no budget: puts the year_actual actual (rounded) into the line's
@@ -299,10 +346,20 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
   const commitPlan = (line: Line, field: 'annual' | number, value: number) => {
     // Use the freshest copy of the line: an earlier save in this session may have changed its months.
     const current = data?.lines.find((l) => l.qb_account_id === line.qb_account_id) ?? line;
+    const base = linePlans.current.get(line.qb_account_id) ?? current.budget_plan_year;
     const plan = field === 'annual'
-      ? spreadAnnual(current.budget_plan_year, value)
-      : current.budget_plan_year.map((m, i) => (i === field ? value : m));
-    if (plan.every((m, i) => m === current.budget_plan_year[i])) return;
+      ? spreadAnnual(base, value)
+      : base.map((m, i) => (i === field ? value : m));
+    if (plan.every((m, i) => m === base[i])) return;
+    savePlan(current, plan);
+  };
+
+  // Copy one monthly amount into all 12 months of the row.
+  const fillRow = (line: Line, value: number) => {
+    const current = data?.lines.find((l) => l.qb_account_id === line.qb_account_id) ?? line;
+    const base = linePlans.current.get(line.qb_account_id) ?? current.budget_plan_year;
+    const plan = MONTHS.map(() => value);
+    if (plan.every((m, i) => m === base[i])) return;
     savePlan(current, plan);
   };
 
@@ -315,6 +372,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
       saving={savingIds.has(line.qb_account_id)}
       prefill={field === 'annual' && prefill?.id === line.qb_account_id ? prefill : undefined}
       onCommit={(v) => commitPlan(line, field, v)}
+      onFillRow={field === 'annual' ? undefined : (v) => fillRow(line, v)}
     />
   );
 
@@ -508,7 +566,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
         <p className="text-xs mb-3" style={{ color: C.steel }}>
           {yearActual} actual: QuickBooks P&amp;L (accrual), {data.actuals_period.start} to {data.actuals_period.end}
           {data.actuals_period.partial_label ? ` — ${data.actuals_period.partial_label}` : ''}. Variance = actual minus full-year
-          budget; {yearActual} budget through {data.actuals_period.end} is {fmt(grand.budgetToDate)}. Type {yearBudget} budgets in the boxes: Enter saves and moves down, Tab moves right, Esc reverts.
+          budget; {yearActual} budget through {data.actuals_period.end} is {fmt(grand.budgetToDate)}. Type {yearBudget} budgets in the boxes: Enter saves and moves down, Tab moves right, Esc reverts. In Monthly, Ctrl/⌘+Enter (or the ⇉ button) copies a month's amount to all 12 months of the row.
         </p>
       )}
 
