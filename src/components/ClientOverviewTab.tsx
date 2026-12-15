@@ -5,7 +5,7 @@ import { prepareInsert, prepareUpdate } from '../lib/supabaseHelpers';
 import ParentAccountSelector from './ParentAccountSelector';
 import RecordMetadata from './RecordMetadata';
 import ClientPortalUsersSection from './portal/ClientPortalUsersSection';
-import ClientBrokersSection from './portal/ClientBrokersSection';
+import ClientDefaultTeamSection from './ClientDefaultTeamSection';
 import ClientForecastingSection from './clients/ClientForecastingSection';
 import ClientDemographicsSection from './clients/ClientDemographicsSection';
 import { getDropboxPropertySyncService } from '../services/dropboxPropertySync';
@@ -794,8 +794,8 @@ const ClientOverviewTab: React.FC<ClientOverviewTabProps> = ({
         isNewClient={isNewClient}
       />
 
-      {/* Brokers on this Account */}
-      <ClientBrokersSection
+      {/* Default team: prefills new site submits' team; grants no access (replaces client_broker brokers) */}
+      <ClientDefaultTeamSection
         clientId={client?.id || null}
         isNewClient={isNewClient}
       />

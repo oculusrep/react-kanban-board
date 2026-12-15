@@ -1,7 +1,7 @@
 // Drains the pending_client_comment_email queue:
 //   - Finds rows where last_comment_at < NOW() - 20 minutes
 //   - For each, gathers the client-visible portal-user comments since first_comment_at
-//   - Looks up brokers from client_broker
+//   - Looks up the site submit's deal team (else the client's default team)
 //   - Sends one Resend email per row, then deletes the queue row
 //
 // Designed to be triggered every ~5 min by Supabase cron.
@@ -10,6 +10,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { renderCommentAlertEmail, CommentAlertItem } from '../_shared/portalEmailTemplates.ts';
 import { authorizeCaller } from '../_shared/caller-auth.ts';
+import { teamEmailsFor } from '../_shared/team-recipients.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -134,22 +135,12 @@ async function processQueueRow(
     author_name: nameByAuthId.get(c.author_id) || null,
   }));
 
-  // Look up brokers + their emails
-  const { data: brokerLinks, error: brokerError } = await supabase
-    .from('client_broker')
-    .select('user_id, user:user_id (id, email, first_name, last_name)')
-    .eq('client_id', client_id)
-    .eq('is_active', true);
-
-  if (brokerError) throw brokerError;
-
-  const recipients: string[] = (brokerLinks || [])
-    .map((row: any) => row.user?.email)
-    .filter((e: any) => typeof e === 'string' && e.length > 0);
+  // Recipients: the site submit's deal team (else the client's default team).
+  const recipients: string[] = await teamEmailsFor(supabase, { siteSubmitId: site_submit_id, clientId: client_id });
 
   if (recipients.length === 0) {
     await supabase.from('pending_client_comment_email').delete().eq('id', row.id);
-    return { ok: false, error: 'No active brokers on this client' };
+    return { ok: false, error: 'No team members for this site submit or client' };
   }
 
   // Determine reply-to: the actual portal user (so broker replies bypass OVIS).

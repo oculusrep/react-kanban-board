@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { geocodingService } from '../../services/geocodingService';
 import ClientSelector from './ClientSelector';
+import { fetchSiteSubmitTeams, DealTeamOption } from '../../lib/dealTeams';
 import type { ClientSearchResult } from '../../hooks/useClientSearch';
 
 export interface SiteSubmitHereTarget {
@@ -53,6 +54,12 @@ export default function CreateSiteSubmitHereModal({ target, mapClient, onClose, 
   const [client, setClient] = useState<ClientSearchResult | null>(null);
   const [stages, setStages] = useState<{ id: string; name: string }[]>([]);
   const [stageId, setStageId] = useState('');
+  // Team: decides who can see the site submit. Prefilled from the client's default team when the
+  // user is on it; '' = let the database pick (client default team if the user is on it, else
+  // the user's own team). Lists only teams the user may choose.
+  const [teams, setTeams] = useState<DealTeamOption[]>([]);
+  const [teamId, setTeamId] = useState('');
+  const [teamTouched, setTeamTouched] = useState(false);
   const [duplicates, setDuplicates] = useState<Nearby[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +109,25 @@ export default function CreateSiteSubmitHereModal({ target, mapClient, onClose, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
 
+  useEffect(() => {
+    if (!target) return;
+    setTeamTouched(false);
+    fetchSiteSubmitTeams().then(setTeams);
+  }, [target]);
+
+  // Prefill the team from the client's default team (until the user picks one by hand).
+  useEffect(() => {
+    if (!target || teamTouched) return;
+    if (!client) { setTeamId(''); return; }
+    let cancelled = false;
+    supabase.from('client').select('default_team_id').eq('id', client.id).maybeSingle().then(({ data }) => {
+      if (cancelled) return;
+      const def = (data as { default_team_id: string | null } | null)?.default_team_id ?? '';
+      setTeamId(teams.some((t) => t.id === def) ? def : '');
+    });
+    return () => { cancelled = true; };
+  }, [target, client, teams, teamTouched]);
+
   // Status list; default "Pursuing Ownership".
   useEffect(() => {
     if (!target || stages.length) return;
@@ -131,6 +157,7 @@ export default function CreateSiteSubmitHereModal({ target, mapClient, onClose, 
       p_zip: propertyId ? null : zip.trim() || null,
       p_lat: propertyId ? null : target.coordinates.lat,
       p_lng: propertyId ? null : target.coordinates.lng,
+      p_deal_team_id: teamId || null,
     });
     setSaving(false);
     if (e) {
@@ -236,6 +263,14 @@ export default function CreateSiteSubmitHereModal({ target, mapClient, onClose, 
                 <ClientSelector selectedClient={null} onClientSelect={(c) => setClient(c && !c.family_clients?.length ? c : null)} placeholder="Search clients…" />
               )}
             </div>
+            <label className="block">
+              <span style={{ color: C.steel }}>Team <span className="text-xs">(who can see it)</span></span>
+              <select className={input} style={inputStyle} value={teamId}
+                onChange={(e) => { setTeamId(e.target.value); setTeamTouched(true); }}>
+                <option value="">My own team (automatic)</option>
+                {teams.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+            </label>
             <label className="block">
               <span style={{ color: C.steel }}>Status</span>
               <select className={input} style={inputStyle} value={stageId} onChange={(e) => setStageId(e.target.value)}>

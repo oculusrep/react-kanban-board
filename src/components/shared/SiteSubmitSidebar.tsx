@@ -20,6 +20,7 @@ import SiteSubmitCreateForm from './SiteSubmitCreateForm';
 import PortalChatTab from '../portal/PortalChatTab';
 import PortalFilesTab from '../portal/PortalFilesTab';
 import StatusBadgeDropdown from '../portal/StatusBadgeDropdown';
+import SiteSubmitTeamPicker from '../sitesubmit/SiteSubmitTeamPicker';
 import { CopyMapLinkButton } from './CopyMapLinkButton';
 import AddToTourButton from '../tours/AddToTourButton';
 import PackageBadge from '../package/PackageBadge';
@@ -87,6 +88,7 @@ export interface SiteSubmitData {
   property_id: string | null;
   property_unit_id: string | null;
   client_id: string | null;
+  deal_team_id?: string | null;
   assignment_id: string | null;
   deal_id: string | null;
   deal_name: string | null;
@@ -502,6 +504,7 @@ export default function SiteSubmitSidebar({
             property_id,
             property_unit_id,
             client_id,
+            deal_team_id,
             assignment_id,
             client_demographics,
             created_at,
@@ -1500,14 +1503,26 @@ export default function SiteSubmitSidebar({
           {isDealDirectMode ? (
             <span /* empty spacer to keep right-side actions aligned */ />
           ) : siteSubmit ? (
-            <StatusBadgeDropdown
-              currentStageId={siteSubmit.submit_stage_id}
-              currentStageName={siteSubmit.submit_stage?.name || null}
-              siteSubmitId={siteSubmit.id}
-              stages={stages}
-              canEdit={isEditable}
-              onStatusChange={handleStatusChange}
-            />
+            <span className="flex items-center gap-3">
+              <StatusBadgeDropdown
+                currentStageId={siteSubmit.submit_stage_id}
+                currentStageName={siteSubmit.submit_stage?.name || null}
+                siteSubmitId={siteSubmit.id}
+                stages={stages}
+                canEdit={isEditable}
+                onStatusChange={handleStatusChange}
+              />
+              {/* Team decides who can see this site submit; internal only, never in the client portal */}
+              {context !== 'portal' && siteSubmit.id && (
+                <SiteSubmitTeamPicker
+                  siteSubmitId={siteSubmit.id}
+                  teamId={siteSubmit.deal_team_id ?? null}
+                  canEdit={isEditable}
+                  onChange={(teamId) => handleUpdate({ deal_team_id: teamId })}
+                  className="text-white"
+                />
+              )}
+            </span>
           ) : (
             <span
               className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium"

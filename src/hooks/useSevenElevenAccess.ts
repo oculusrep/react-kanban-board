@@ -6,9 +6,8 @@ import { useAuth } from '../contexts/AuthContext';
  * Can the current user see the 7-Eleven / Speedway map layer?
  *
  * Source of truth is the DB function user_has_seven_eleven_access(), which is
- * also the RLS predicate on seven_eleven_store. True when EITHER:
- *   - can_view_7eleven_layer is on (user override, else role), or
- *   - the user is an active broker on the 7-Eleven client (client_broker).
+ * also the RLS predicate on seven_eleven_store. True when can_view_7eleven_layer
+ * is on (user override, else role). Client broker assignment no longer grants it.
  * Asking the DB keeps the UI gate and the data gate from drifting apart.
  */
 const cache = new Map<string, Promise<boolean>>();

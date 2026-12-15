@@ -141,3 +141,20 @@ Botanical Sciences, Buffalo Wild Wings, Inc., BWW - Kuzminsky, BWW - Samir Patel
 - Greg can't see a 7-Eleven site submit on "Mike" or "Mike & Arty", but still sees one he created.
 - Mike's total visible count is the same before and after.
 - Plus the existing property and Override suites, re-run.
+
+## Build status (2026-12-15, branch `claude/site-submit-teams`, NOT applied)
+
+Migration `20261215090000_site_submit_team_visibility.sql` + rollback `supabase/rollbacks/20261215090000_site_submit_team_visibility_down.sql`.
+
+Round-trip results (rolled back):
+- Client default teams: 59 (the approved 58 + "BWW GO - Mitesh Patel" → Mike & Arty, a new client whose brokers are Mike & Arty).
+- Site submits by team (option B): Mike & Arty 1,770 · Arty 1,128 · Mike 477 · Mike & Greg 134 · undecided 0 (3,509 total).
+- Visible counts before → after: Mike 3,509 → 3,509 · Arty 2,672 → 2,883 · Greg 134 → 134.
+- Tests pass: Arty can't see BrixWorx on "Mike"; Greg can't see 7-Eleven on "Mike" or "Mike & Arty"; Greg sees what he created and 7-Eleven on "Mike & Greg"; picking a team you aren't on is refused.
+
+App changes: team picker in the site submit slideout and the Create Site Submit Here pop-up; client "Default team" dropdown replaces "Brokers on this Account" (ClientBrokersSection removed); broker_lite site-submit tools check deal-team membership; portal comment alerts and digest CCs go to the site submit's team (else the client's default team) via `deal_team_member_user_ids()`.
+
+Notes:
+- Greg keeps the 7-Eleven map layer through `can_view_7eleven_layer` (it came from client_broker before). The rollback does not remove that flag.
+- `client_broker` stays as a read-only table (writes revoked) for rollback and history.
+- Order: apply the migration before merging; the slideout selects `deal_team_id`. Deploy `send-portal-comment-alert` and `send-portal-digest` after applying.

@@ -17,6 +17,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendEmail, refreshAccessToken, isTokenExpired } from '../_shared/gmail.ts';
 import { renderDigestEmail, DigestActivityItem } from '../_shared/portalEmailTemplates.ts';
 import { authorizeCaller, userClient } from '../_shared/caller-auth.ts';
+import { teamEmailsFor } from '../_shared/team-recipients.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -211,15 +212,11 @@ serve(async (req) => {
       );
     }
 
-    // 8. CC = other brokers on the deal team for this client (excluding sender)
-    const { data: brokerLinks } = await supabase
-      .from('client_broker')
-      .select('user:user_id (id, email)')
-      .eq('client_id', clientId)
-      .eq('is_active', true);
-    const ccList: string[] = (brokerLinks || [])
-      .map((row: any) => row.user?.email)
-      .filter((e: any) => typeof e === 'string' && e.length > 0 && e !== gmail.google_email);
+    // 8. CC = the rest of the deal team (site submit's team, else the client's default team), excluding sender
+    const ccList: string[] = (await teamEmailsFor(supabase, {
+      siteSubmitId: scope === 'site_submit' ? siteSubmitId : null,
+      clientId,
+    })).filter((e) => e !== gmail.google_email);
     // BCC the broker's own address — matches existing pattern
     const bccList: string[] = [gmail.google_email];
 
