@@ -31,6 +31,11 @@ the editor), with:
 - Every 2027 cell is an input box (no click-to-edit). Type and press **Enter** (saves, moves down the column), **Tab**
   (saves, moves right; in Annual that is the next line), **Shift+Enter / Shift+Tab / arrows** to go back, **Esc** reverts.
   Clicking away also saves. Unchanged cells write nothing. A box with an unsaved value gets a terracotta border.
+- **Copy across (Monthly):** in any month box, **Ctrl/⌘+Enter** or the **⇉ all 12 months** button that appears under the
+  focused box puts that amount in all 12 months of the row, in one save.
+- Saves for a line are queued in order and the screen updates immediately, so typing Jan → Tab → Feb → Tab quickly
+  never lets an older write land last. If a save fails, the page reloads what is actually saved and says so.
+- The Account column is frozen with a solid background, and the header row stays pinned while scrolling.
 - Saves go straight to the 2027 `account_budget` row (upsert on `qb_account_id, year`; only the month columns are
   written, so `notes` / `is_recurring` are kept).
 - Editing the **annual** figure spreads it over the months in the line's existing proportions (even split if the
