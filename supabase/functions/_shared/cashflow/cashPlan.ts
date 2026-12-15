@@ -97,7 +97,7 @@ export function planDealPayments(data: CashData, today: string, end: string): Pl
     if (!isOpenPayment(p) || !p.payment_date_estimated) continue;
     if (p.payment_date_estimated < today || p.payment_date_estimated > end) continue;
     const net = computeHouseNet(p, 'cash');
-    const mike = mikeBy.get(p.id) || 0;
+    const mike = net.bor ? 0 : mikeBy.get(p.id) || 0; // BOR: house keeps the BOR Fee, Mike $0
     out.push({
       dealId: p.deal_id ?? '',
       dealName: p.deal?.deal_name || 'Unknown deal',

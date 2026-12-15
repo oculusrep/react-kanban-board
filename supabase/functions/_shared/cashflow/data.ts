@@ -78,6 +78,10 @@ export interface DealLite {
   gci: number | null;
   flat_fee_override: number | null;
   number_of_payments: number | null;
+  /** 'BOR Referral Fee' marks a broker-of-record deal (see houseNet.ts isBorDeal). */
+  transaction_type_id?: string | null;
+  /** BOR Fee Oculus keeps (deal-level default for each installment). */
+  bor_fee_usd?: number | null;
   /** "Will it pay?" flag; null = default (in when probability >= 90). */
   cash_plan_status?: 'in' | 'not_sure' | null;
   cash_plan_review_note?: string | null;
@@ -96,6 +100,8 @@ export interface PaymentRow {
   referral_fee_usd: number | null;
   referral_fee_paid: boolean | null;
   agci: number | null;
+  /** BOR deals: BOR Fee kept from this installment (falls back to deal.bor_fee_usd). */
+  bor_fee_usd?: number | null;
   payment_date_estimated: string | null;
   /** 'auto' | 'critical_date' | 'broker_override' (display only; not used by the cash math). */
   payment_date_source?: string | null;
@@ -117,6 +123,9 @@ export interface SplitRow {
   split_broker_total: number | null;
   paid: boolean | null;
   planned_pay_date: string | null;
+  /** Arty two-step paid: advance offset recorded (null = step 1 not done). docs/ARTY_SPLIT_TWO_STEP_PAID.md */
+  arty_advance_applied_usd: number | null;
+  arty_advance_applied_date: string | null;
 }
 
 export interface SplitBillRow {
@@ -149,11 +158,15 @@ export interface CashData extends BudgetData {
   /** Bank-register lines from the same QBO refresh as `balances` (empty if none yet). */
   bankTxns: BankTxnRow[];
   scheduled: ScheduledPayment[];
+  /** Paydays Mike skipped Arty's draw on (arty_draw status 'skipped'): no draw outflow that day. */
+  artyDrawSkips?: string[];
   payments: PaymentRow[];
   splits: SplitRow[];
   splitBills: SplitBillRow[];
   /** payment_split rows referenced by split Bills (may be on received payments outside `payments`). */
   billSplits: Map<string, SplitRow & { payment_id: string }>;
+  /** payment_split_id → net cash paid so far (Arty two-step paid; partial payments). */
+  splitNetPaid: Map<string, number>;
   openDeals: DealLite[];
   /** deal_id → broker names on its commission_split. */
   dealTeam: Map<string, string[]>;
@@ -198,7 +211,7 @@ async function inChunks<T>(
 }
 
 const DEAL_SELECT =
-  "id, deal_name, stage_id, probability, fee, gci, flat_fee_override, number_of_payments, cash_plan:deal_cash_plan (status, review_note), client:client_id (client_name), referral_payee:referral_payee_client_id (client_name)";
+  "id, deal_name, stage_id, probability, fee, gci, flat_fee_override, number_of_payments, transaction_type_id, bor_fee_usd, cash_plan:deal_cash_plan (status, review_note), client:client_id (client_name), referral_payee:referral_payee_client_id (client_name)";
 
 /**
  * The cash plan flag lives in deal_cash_plan, readable only by the owner (or the service key).
@@ -240,6 +253,14 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
     )
     .order("name");
   if (schedErr) throw schedErr;
+  // Skipped Arty draws (docs/ARTY_DRAW_BILLS_AND_STATEMENT.md). Missing table = not migrated yet.
+  const { data: skipRows, error: skipErr } = await supabase
+    .from("arty_draw")
+    .select("period_date")
+    .eq("status", "skipped");
+  if (skipErr) console.warn("[cashflow] arty_draw unavailable — no skipped draws applied:", skipErr.message);
+  const artyDrawSkips = ((skipRows || []) as { period_date: string }[]).map((r) => r.period_date);
+
   const { data: inst, error: instErr } = await supabase
     .from("scheduled_payment_installment")
     .select("scheduled_payment_id, due_date, amount, principal, fee")
@@ -280,7 +301,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       supabase
         .from("payment")
         .select(
-          `id, deal_id, payment_name, payment_sequence, payment_amount, referral_fee_usd, referral_fee_paid, agci,
+          `id, deal_id, payment_name, payment_sequence, payment_amount, referral_fee_usd, referral_fee_paid, agci, bor_fee_usd,
                    payment_date_estimated, payment_date_source, payment_received, payment_received_date, referral_fee_planned_pay_date,
                    write_off_reason, written_off_at, qb_invoice_id, qb_invoice_number,
                    deal:deal_id (${DEAL_SELECT})`,
@@ -298,7 +319,7 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
       (from, to) =>
         supabase
           .from("payment_split")
-          .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date")
+          .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date, arty_advance_applied_usd, arty_advance_applied_date")
           .in("payment_id", chunk)
           .order("id")
           .range(from, to) as any,
@@ -322,12 +343,25 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
   const billSplitRows = await inChunks(billSplitIds, async (chunk) => {
     const { data: rows, error: e } = await supabase
       .from("payment_split")
-      .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date")
+      .select("id, payment_id, broker_id, split_broker_total, paid, planned_pay_date, arty_advance_applied_usd, arty_advance_applied_date")
       .in("id", chunk);
     if (e) throw e;
     return (rows || []) as SplitRow[];
   });
   const billSplits = new Map(billSplitRows.map((s) => [s.id, s]));
+
+  // Net payments on splits whose advance is applied but that aren't paid in full yet.
+  const partialIds = splits.filter((s) => !s.paid && s.arty_advance_applied_usd !== null).map((s) => s.id);
+  const netRows = await inChunks(partialIds, async (chunk) => {
+    const { data: rows, error: e } = await supabase
+      .from("payment_split_net_payment")
+      .select("payment_split_id, amount")
+      .in("payment_split_id", chunk);
+    if (e) throw e;
+    return (rows || []) as { payment_split_id: string; amount: number }[];
+  });
+  const splitNetPaid = new Map<string, number>();
+  for (const r of netRows) splitNetPaid.set(r.payment_split_id, (splitNetPaid.get(r.payment_split_id) || 0) + Number(r.amount || 0));
 
   const openDeals = await fetchAll<DealLite>(
     (from, to) =>
@@ -421,10 +455,12 @@ export async function loadCashData(supabase: Client): Promise<CashData> {
     balancesFetchedAt,
     bankTxns,
     scheduled,
+    artyDrawSkips,
     payments,
     splits,
     splitBills,
     billSplits,
+    splitNetPaid,
     openDeals,
     dealTeam,
     brokerNames,

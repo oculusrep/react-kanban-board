@@ -95,7 +95,7 @@ const WATERFALL: { section: string; rows: Row[] }[] = [
       { label: '− AMEX LOC loan payment', get: (p) => p.locLoan },
       { label: '− Tax reserve', get: (p) => p.tax },
       { label: "− Arty's draws", get: (p) => p.artyDraws },
-      { label: '− Referral fees / broker splits owed out', get: (p) => p.owedOut, hideZero: true },
+      { label: '− Referral fees / BOR payouts / broker splits owed out', get: (p) => p.owedOut, hideZero: true },
       { label: 'Gap below cushion (before cover)', get: (p) => -p.need, kind: 'warn' },
       { label: '+ Held back from Mike', get: (p) => p.heldBack, kind: 'held' },
       { label: '+ LOC drawn', get: (p) => p.locDraw },
@@ -155,7 +155,9 @@ export default function OwnerCashPage() {
   const nextM = h.nextMonth;
   const draws = sc.month.locDraws;
   const peakOutstanding = h.loc.peak;
-  const stillOwed = h.loc.stillOwedAfter12Months;
+  const stillOwed = h.loc.stillOwedAtHorizonEnd;
+  /** Last month of the projection horizon ("Dec 2028"). */
+  const thru = sc.month.periods[sc.month.periods.length - 1]?.label ?? 'horizon end';
   const lastRepay = h.loc.repaidBy;
 
   const allRows = dealDetailRows(oc, scenario, cadence);
@@ -205,7 +207,7 @@ export default function OwnerCashPage() {
               }}
               options={[
                 { v: 'week', label: `By week (${WEEKS_SHOWN})` },
-                { v: 'month', label: 'By month (12)' },
+                { v: 'month', label: `By month (${sc.month.periods.length})` },
               ]}
             />
           </div>
@@ -267,14 +269,14 @@ export default function OwnerCashPage() {
             <Trio items={[
               { label: thisM?.label ?? 'This month', value: thisM?.mikeCommission ?? 0 },
               { label: nextM?.label ?? 'Next month', value: nextM?.mikeCommission ?? 0 },
-              { label: 'Next 12 months', value: h.mikeCommission.next12Months },
+              { label: `Through ${thru}`, value: h.mikeCommission.horizonTotal },
             ]} />
           </Card>
           <Card title="Mike take-home">
             <Trio items={[
               { label: thisM?.label ?? 'This month', value: thisM?.takeHome ?? 0 },
               { label: nextM?.label ?? 'Next month', value: nextM?.takeHome ?? 0 },
-              { label: 'Next 12 months', value: h.mikeTakeHome.next12Months },
+              { label: `Through ${thru}`, value: h.mikeTakeHome.horizonTotal },
             ]} />
             <p className="text-[11px] text-gray-500 mt-1">His split paid + Owed to Mike repaid.</p>
           </Card>
@@ -282,7 +284,7 @@ export default function OwnerCashPage() {
             <Trio items={[
               { label: thisM?.label ?? 'This month', value: h.ownerDraw.thisMonth },
               { label: nextM?.label ?? 'Next month', value: h.ownerDraw.nextMonth },
-              { label: 'Next 12 months', value: h.ownerDraw.next12Months },
+              { label: `Through ${thru}`, value: h.ownerDraw.horizonTotal },
             ]} />
             <p className="text-[11px] text-gray-500 mt-1">Company surplus at month end after the cushion, LOC repaid and Owed to Mike repaid, capped so no later day drops below the cushion. Assumed drawn.</p>
           </Card>
@@ -290,16 +292,16 @@ export default function OwnerCashPage() {
             <Trio items={[
               { label: thisM?.label ?? 'This month', value: h.totalAvailable.thisMonth },
               { label: nextM?.label ?? 'Next month', value: h.totalAvailable.nextMonth },
-              { label: 'Next 12 months', value: h.totalAvailable.next12Months },
+              { label: `Through ${thru}`, value: h.totalAvailable.horizonTotal },
             ]} />
           </Card>
           <Card title="Owed to Mike">
             <p className="text-lg font-bold" style={{ color: h.owedToMike.endOfThisMonth > 0.5 ? TERRA : NAVY }}>{usd(h.owedToMike.endOfThisMonth)}</p>
             <p className="text-xs text-gray-600">
-              at end of {thisM?.label ?? 'this month'} · held back {usd(h.owedToMike.heldBack12Months)} and repaid {usd(h.owedToMike.repaid12Months)} over 12 months ·{' '}
-              {h.owedToMike.stillOwedAfter12Months > 0.5
-                ? <span style={{ color: RED }}>{usd(h.owedToMike.stillOwedAfter12Months)} still owed after 12 months</span>
-                : 'nothing still owed after 12 months'}
+              at end of {thisM?.label ?? 'this month'} · held back {usd(h.owedToMike.heldBackHorizon)} and repaid {usd(h.owedToMike.repaidHorizon)} through {thru} ·{' '}
+              {h.owedToMike.stillOwedAtHorizonEnd > 0.5
+                ? <span style={{ color: RED }}>{usd(h.owedToMike.stillOwedAtHorizonEnd)} still owed at end of {thru}</span>
+                : `nothing still owed at end of ${thru}`}
             </p>
           </Card>
           <Card title={`Held back from Mike — ${thisM?.label ?? 'this month'}`}>
@@ -325,7 +327,7 @@ export default function OwnerCashPage() {
                 <p className="text-lg font-bold" style={{ color: (thisM?.surplus ?? 0) < -0.5 ? RED : NAVY }}>{usd(thisM?.surplus ?? 0)}</p>
               </div>
             </div>
-            <p className="text-xs text-gray-500 mt-1">House split next 12 months: {usd(h.company.house12Months)}</p>
+            <p className="text-xs text-gray-500 mt-1">House split through {thru}: {usd(h.company.houseHorizon)}</p>
           </Card>
           <Card title="Line of credit">
             {oc.locLoan ? (
@@ -336,7 +338,7 @@ export default function OwnerCashPage() {
                   : oc.locLoan.source === 'dated_schedule'
                     ? `${usd(oc.locLoan.balance)} left on the AMEX schedule`
                     : `${usd(oc.locLoan.balance)} drawn`}{' '}· expected repaid{' '}
-                <span className="font-semibold">{oc.locLoan.payoffDate ? day(oc.locLoan.payoffDate) : 'not within 12 months'}</span>
+                <span className="font-semibold">{oc.locLoan.payoffDate ? day(oc.locLoan.payoffDate) : `not by end of ${thru}`}</span>
                 {oc.locLoan.warning && <span className="block text-xs" style={{ color: TERRA }}>{oc.locLoan.warning}</span>}
               </p>
             ) : (
@@ -347,7 +349,7 @@ export default function OwnerCashPage() {
                 <>
                   {draws.length} draw{draws.length === 1 ? '' : 's'}, peak {usd(peakOutstanding)} ·{' '}
                   {stillOwed > 0.5 ? (
-                    <span style={{ color: RED }}>{usd(stillOwed)} still owed after 12 months</span>
+                    <span style={{ color: RED }}>{usd(stillOwed)} still owed at end of {thru}</span>
                   ) : (
                     <>repaid by {day(lastRepay)}</>
                   )}
@@ -369,7 +371,7 @@ export default function OwnerCashPage() {
               </li>
               {(nc.beyondHorizon.count > 0 || nc.noDateCount > 0) && (
                 <li className="text-gray-500">
-                  Also: {nc.beyondHorizon.count} after the 12-month horizon ({usd(nc.beyondHorizon.gross)}), {nc.noDateCount} with no expected date.
+                  Also: {nc.beyondHorizon.count} after {thru} ({usd(nc.beyondHorizon.gross)}), {nc.noDateCount} with no expected date.
                 </li>
               )}
             </ul>
@@ -380,7 +382,7 @@ export default function OwnerCashPage() {
               {usd(h.tieOut.mike)}{' '}
               {Math.abs(sc.tieOut.diff) < 0.5 ? <span style={{ color: STEEL }}>✓</span> : <span style={{ color: RED }}>off by {usd(sc.tieOut.diff)}</span>}
             </p>
-            <p className="text-xs text-gray-600 mt-1">Tax reserve (same as Cash tab): {usd(sc.tieOut.taxTotal)} over 12 months.</p>
+            <p className="text-xs text-gray-600 mt-1">Tax reserve (same as Cash tab): {usd(sc.tieOut.taxTotal)} through {thru}.</p>
             <p className="text-xs text-gray-600 mt-1">Starting operating balance: {usd(oc.startBalance)}.</p>
           </Card>
         </div>
@@ -505,11 +507,20 @@ export default function OwnerCashPage() {
                     <td className="px-3 py-1">
                       {r.dealId ? <Link to={`/deal/${r.dealId}`} style={{ color: NAVY }} className="font-medium">{r.deal}</Link> : r.deal}
                       <span className="text-gray-500"> · {r.payment}</span>
+                      {r.bor && (
+                        <span
+                          className="ml-1.5 rounded px-1 text-[10px] font-semibold"
+                          style={{ border: `1px solid ${STEEL}`, color: STEEL }}
+                          title={`Broker of record: house keeps the BOR Fee; ${usd(r.borOutside)} goes to the outside broker once received.`}
+                        >
+                          BOR
+                        </span>
+                      )}
                     </td>
                     <td className="px-2 py-1 whitespace-nowrap">{r.stage}</td>
                     <td className="px-2 py-1 text-right">{usd(r.gross)}</td>
                     <td className="px-2 py-1 text-right" style={{ color: r.mike === null ? TERRA : STEEL }} title={r.mikeNote ?? undefined}>
-                      {r.mike === null ? 'missing' : r.mikeStatus === 'explicit_zero' ? '$0 (intended)' : usd(r.mike)}
+                      {r.mike === null ? 'missing' : r.bor ? '$0 (BOR)' : r.mikeStatus === 'explicit_zero' ? '$0 (intended)' : usd(r.mike)}
                     </td>
                     <td className="px-2 py-1 text-right" style={{ color: STEEL }}>{usd(r.house)}</td>
                     <td className="px-2 py-1 text-right">{r.probability}%</td>

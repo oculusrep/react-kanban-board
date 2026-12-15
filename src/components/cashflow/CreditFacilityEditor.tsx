@@ -75,7 +75,7 @@ export function CreditFacilityEditor({ rows, onChanged }: Props) {
           ))}
         </tbody>
       </table>
-      <div className="cf-pb cf-faint">Available credit the 12-month projection draws on to stay above the cushion.</div>
+      <div className="cf-pb cf-faint">Available credit the cash projection draws on to stay above the cushion.</div>
     </div>
   );
 }

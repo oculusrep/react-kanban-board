@@ -3,21 +3,22 @@ import { Link } from 'react-router-dom';
 import { Printer } from 'lucide-react';
 import { CashData } from './useCashData';
 import { computeProjections } from './projectionData';
-import { ProjectionChart, TakeHomeTable, LocActivity } from './ProjectionParts';
+import { ProjectionChart, TakeHomeTable, LocActivity, horizonLabel } from './ProjectionParts';
 import { money } from './cfTheme';
 import type { ProjectionBundle } from './projectionData';
 import type { SteadyPay } from '../../lib/cashProjection';
 
-function steadyText(s: SteadyPay) {
-  if (s.amount > 0) return { value: `${money(s.amount)}/mo`, sub: 'every month for 12 months, starting now' };
+function steadyText(s: SteadyPay, through: string) {
+  if (s.amount > 0) return { value: `${money(s.amount)}/mo`, sub: `every month through ${through}, starting now` };
   if (s.startLabel) return { value: '$0 now', sub: `could start ${s.startLabel} at ${money(s.amountFromStart)}/mo` };
-  return { value: '$0', sub: 'no flat amount fits in the next 12 months' };
+  return { value: '$0', sub: `no flat amount fits through ${through}` };
 }
 
 /** Steady monthly owner pay (committed / pipeline), LOC payoff and tax reserve — top of the take-home section. */
 export function SteadyPayStrip({ p }: { p: ProjectionBundle }) {
-  const c = steadyText(p.committed.steady);
-  const w = steadyText(p.pipeline.steady);
+  const through = horizonLabel(p.committed);
+  const c = steadyText(p.committed.steady, through);
+  const w = steadyText(p.pipeline.steady, through);
   const loc = p.summary.payoffs[0];
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5 p-1.5" style={{ borderBottom: '1px solid var(--cf-border)' }}>
@@ -25,7 +26,7 @@ export function SteadyPayStrip({ p }: { p: ProjectionBundle }) {
       <div className="cf-kpi"><div className="cf-label">Steady owner pay · pipeline</div><div className="v">{w.value}</div><div className="s">{w.sub}</div></div>
       <div className={`cf-kpi ${loc?.warning ? 'warn' : ''}`}>
         <div className="cf-label">LOC payoff</div>
-        <div className="v">{loc ? (loc.payoffDate ? loc.payoffDate.slice(0, 7) : loc.warning ? '—' : '> 12 mo') : '—'}</div>
+        <div className="v">{loc ? (loc.payoffDate ? loc.payoffDate.slice(0, 7) : loc.warning ? '—' : `after ${through}`) : '—'}</div>
         <div className="s">
           {!loc
             ? 'No payoff-linked payment'
@@ -56,7 +57,7 @@ interface Props {
   today: string;
 }
 
-/** 12-month projection + owner take-home (v1.5), on the Cash tab. */
+/** Projection (CASH_CONFIG.PROJECTION_MONTHS months) + owner take-home (v1.5), on the Cash tab. */
 export function ProjectionPanel({ data, today }: Props) {
   const p = useMemo(() => computeProjections(data, today), [data, today]);
   const [showLoc, setShowLoc] = useState(false);
@@ -64,7 +65,7 @@ export function ProjectionPanel({ data, today }: Props) {
   return (
     <div className="cf-panel">
       <div className="cf-ph">
-        <span className="cf-title">12-month projection · owner take-home</span>
+        <span className="cf-title">Projection through {horizonLabel(p.committed)} · owner take-home</span>
         <Link to="/admin/budget/planner" className="cf-btn">
           <Printer className="h-3 w-3" /> Planner summary
         </Link>

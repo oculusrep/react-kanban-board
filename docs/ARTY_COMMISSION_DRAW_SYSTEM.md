@@ -1,5 +1,9 @@
 # Arty Commission Draw System
 
+> **2026-12-12:** draws are now OVIS-created Bills, one per payday (or skipped), and Arty has a live statement. See [ARTY_DRAW_BILLS_AND_STATEMENT.md](ARTY_DRAW_BILLS_AND_STATEMENT.md). The QBO recurring draw Bill is off.
+
+> **2026-12-11:** marking Arty's splits paid is now two steps (advance applied, then net paid). See [ARTY_SPLIT_TWO_STEP_PAID.md](ARTY_SPLIT_TWO_STEP_PAID.md). The one-shot JE + net-Bill flow below is the legacy path.
+
 ## Overview
 
 This document describes the commission processing system for Arty Santos, who operates on a "draw" arrangement. Arty receives regular draw payments (advances against future commissions), and when a commission is earned, the draw balance is offset before any net payment is made.

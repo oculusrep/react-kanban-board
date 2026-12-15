@@ -1,4 +1,4 @@
-import { computeHouseNet } from './houseNet.ts';
+import { computeHouseNet, isBorDeal } from './houseNet.ts';
 import {
   BROKER_IDS,
   CASH_CONFIG,
@@ -17,7 +17,7 @@ import { BUDGET_CONFIG, buildBudgetEvents, buildPayrollEvents } from './budget.t
 /** One row of "Money owed out": money in the bank that belongs to someone else. */
 export interface OwedItem {
   key: string;
-  type: 'referral' | 'split' | 'split_bill';
+  type: 'referral' | 'split' | 'split_bill' | 'arty_split';
   payee: string;
   deal: string;
   dealId: string | null;
@@ -25,8 +25,10 @@ export interface OwedItem {
   splitId: string | null;
   /** Cash still to pay (Arty splits: net of any advance recouped). */
   amount: number;
-  /** Arty advance recouped against this split (0 otherwise). */
+  /** Arty advance recouped against this split (0 otherwise). For 'arty_split' with the advance applied, the recorded amount. */
   recouped: number;
+  /** 'arty_split' only: advance applied (step 1 done) and net cash already paid (partials). */
+  arty?: { advanceApplied: number | null; netPaid: number; split: number };
   receivedDate: string | null;
   daysHeld: number | null;
   /** Stored planned date (null = default). */
@@ -34,6 +36,8 @@ export interface OwedItem {
   /** Date the calendar uses. */
   effectiveDate: string;
   qbBillId?: string;
+  /** BOR payout owed (type 'referral'): outside broker's share = payment − BOR Fee. */
+  bor?: boolean;
 }
 
 /**
@@ -121,7 +125,7 @@ function dealLabel(p: PaymentRow) {
 
 /**
  * Turn loaded data into dated cash events. `horizonDays` defaults to the 45-day calendar; the
- * 12-month projection passes a longer horizon.
+ * projection passes a longer horizon.
  */
 export function buildCashEvents(
   data: CashData,
@@ -291,8 +295,11 @@ export function buildCashEvents(
       if (remaining === null) warning = payoff.warning;
     }
 
+    const skips = s.advance_broker_id === BROKER_IDS.arty ? new Set(data.artyDrawSkips ?? []) : null;
     for (const date of dates) {
       if (remaining !== null && remaining <= 0.005) break;
+      // Arty skipped this payday's draw in OVIS: no outflow.
+      if (skips?.has(date)) continue;
       const entered = amount ? findEntered(s.qb_payee_names, date, amount) : null;
       let amt = amount || 0;
       let note: string | undefined;
@@ -334,7 +341,11 @@ export function buildCashEvents(
   // 2. Referral fees owed on received payments (money in the bank that isn't Oculus's)
   let legacyReferral = 0;
   for (const p of data.payments) {
-    if (!p.payment_received || p.referral_fee_paid || !(Number(p.referral_fee_usd) > 0)) continue;
+    // BOR deals: the outside broker's share (payment − BOR Fee) is owed like a referral fee, and is
+    // marked paid with the same "Pay Referral Partner" box (referral_fee_paid).
+    const bor = computeHouseNet(p, 'cash').bor;
+    const owedAmount = bor ? computeHouseNet(p, 'cash').borOutside : Number(p.referral_fee_usd);
+    if (!p.payment_received || p.referral_fee_paid || !(owedAmount > 0)) continue;
     if (!receivedRecently(p)) {
       legacyReferral++;
       continue;
@@ -345,23 +356,29 @@ export function buildCashEvents(
     const ev: CashEvent = {
       date,
       kind: 'referral_owed',
-      label: deferred
-        ? `Deferred referral – ${p.deal?.deal_name || 'Unknown deal'}`
-        : `Referral fee owed — ${dealLabel(p)}`,
-      amount: -Number(p.referral_fee_usd),
+      label: bor
+        ? `${deferred ? 'Deferred BOR payout' : 'BOR payout owed'} — ${dealLabel(p)}`
+        : deferred
+          ? `Deferred referral – ${p.deal?.deal_name || 'Unknown deal'}`
+          : `Referral fee owed — ${dealLabel(p)}`,
+      amount: -owedAmount,
+      detail: bor ? `Broker of record: payment ${fmt(Number(p.payment_amount) || 0)} − BOR Fee ${fmt((Number(p.payment_amount) || 0) - owedAmount)}` : undefined,
       dealId: p.deal_id,
     };
     raw.push(ev);
     owed.push({
       key: `ref-${p.id}`,
       type: 'referral',
-      payee: p.deal?.referral_payee?.client_name || 'Referral payee not set',
+      payee: bor
+        ? p.deal?.referral_payee?.client_name || p.deal?.client?.client_name || 'BOR payee (deal Client) not set'
+        : p.deal?.referral_payee?.client_name || 'Referral payee not set',
       deal: dealLabel(p),
       dealId: p.deal_id,
       paymentId: p.id,
       splitId: null,
-      amount: Number(p.referral_fee_usd),
+      amount: owedAmount,
       recouped: 0,
+      bor: bor || undefined,
       receivedDate: p.payment_received_date,
       daysHeld: held(p),
       plannedDate: planned,
@@ -376,6 +393,44 @@ export function buildCashEvents(
     if (s.broker_id === BROKER_IDS.mike || s.paid || !(Number(s.split_broker_total) > 0)) continue;
     const p = paymentById.get(s.payment_id);
     if (!p || !p.payment_received) continue;
+    if (isBorDeal(p.deal)) continue; // BOR: Mike/Arty get nothing; the outside share is owed in step 2
+    // Arty two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md): once the advance is applied, the remaining
+    // balance is owed until the net is paid — no lookback cut-off, and no further advance recoup
+    // (the QBO advance balance already reflects the applied amount).
+    const artyApplied = s.broker_id === BROKER_IDS.arty && s.arty_advance_applied_usd !== null;
+    if (artyApplied) {
+      const split = Number(s.split_broker_total);
+      const applied = Number(s.arty_advance_applied_usd) || 0;
+      const netPaid = data.splitNetPaid.get(s.id) || 0;
+      const remaining = Math.round((split - applied - netPaid) * 100) / 100;
+      if (!(remaining > 0.005)) continue;
+      const date = s.planned_pay_date && s.planned_pay_date > today ? s.planned_pay_date : brokerPayoutDate(s.broker_id, today);
+      raw.push({
+        date,
+        kind: 'split_owed',
+        label: `Arty split owed — ${dealLabel(p)}`,
+        amount: -remaining,
+        detail: `Split ${fmt2(split)} − advance applied ${fmt2(applied)}${netPaid > 0 ? ` − net paid ${fmt2(netPaid)}` : ''}`,
+        dealId: p.deal_id,
+      });
+      owed.push({
+        key: `split-${s.id}`,
+        type: 'arty_split',
+        payee: data.brokerNames.get(s.broker_id) || 'Arty',
+        deal: dealLabel(p),
+        dealId: p.deal_id,
+        paymentId: p.id,
+        splitId: s.id,
+        amount: remaining,
+        recouped: applied,
+        arty: { advanceApplied: applied, netPaid, split },
+        receivedDate: p.payment_received_date,
+        daysHeld: held(p),
+        plannedDate: s.planned_pay_date,
+        effectiveDate: date,
+      });
+      continue;
+    }
     if (!receivedRecently(p)) {
       legacySplit++;
       continue;
@@ -386,7 +441,7 @@ export function buildCashEvents(
     const ev: CashEvent = {
       date,
       kind: 'split_owed',
-      label: `${broker} split owed — ${dealLabel(p)}`,
+      label: `${s.broker_id === BROKER_IDS.arty ? 'Arty' : broker} split owed — ${dealLabel(p)}`,
       amount: -split,
       dealId: p.deal_id,
       artySplit: s.broker_id === BROKER_IDS.arty ? split : undefined,
@@ -394,9 +449,10 @@ export function buildCashEvents(
     raw.push(ev);
     const key = `split-${s.id}`;
     owedEvent.set(key, ev);
+    const isArty = s.broker_id === BROKER_IDS.arty;
     owed.push({
       key,
-      type: 'split',
+      type: isArty ? 'arty_split' : 'split',
       payee: broker,
       deal: dealLabel(p),
       dealId: p.deal_id,
@@ -404,6 +460,7 @@ export function buildCashEvents(
       splitId: s.id,
       amount: split,
       recouped: 0,
+      arty: isArty ? { advanceApplied: null, netPaid: 0, split } : undefined,
       receivedDate: p.payment_received_date,
       daysHeld: held(p),
       plannedDate: s.planned_pay_date,
@@ -418,6 +475,8 @@ export function buildCashEvents(
     if (b.qb_open_balance !== null && !(Number(b.qb_open_balance) > 0)) continue;
     const split = data.billSplits.get(b.payment_split_id);
     if (!split || split.broker_id === BROKER_IDS.mike) continue;
+    // Arty two-step: the split's own row (step 3) carries the open balance until it's paid in full.
+    if (!split.paid && split.arty_advance_applied_usd !== null) continue;
     const amount = b.qb_open_balance !== null ? Number(b.qb_open_balance) : Number(b.amount) || 0;
     if (b.exclude_from_calendar) {
       excludedBills.count++;
@@ -468,7 +527,8 @@ export function buildCashEvents(
   for (const p of data.payments) {
     if (!isOpenPayment(p) || !p.payment_date_estimated) continue;
     const net = computeHouseNet(p, 'cash');
-    const mike = mikeSplitByPayment.get(p.id) || 0;
+    // BOR: house keeps the BOR Fee; Mike and Arty get nothing.
+    const mike = net.bor ? 0 : mikeSplitByPayment.get(p.id) || 0;
     const cashIn = net.houseNet + mike;
     const probability = Number(p.deal?.probability) || 0;
     const committed = probability >= CASH_CONFIG.COMMITTED_PROBABILITY_MIN;
@@ -480,13 +540,15 @@ export function buildCashEvents(
       continue;
     }
     if (p.payment_date_estimated > end) continue;
-    const arty = artySplitByPayment.get(p.id);
+    const arty = net.bor ? undefined : artySplitByPayment.get(p.id);
     const ev: CashEvent = {
       date: p.payment_date_estimated,
       kind: 'commission',
       label: dealLabel(p),
       amount: cashIn,
-      detail: `Payment ${fmt(net.paymentAmount)} − referral ${fmt(net.referralFee)} − other brokers ${fmt(net.agci - mike)}`,
+      detail: net.bor
+        ? `Broker of record: payment ${fmt(net.paymentAmount)} − outside broker ${fmt(net.referralFee)} = BOR Fee ${fmt(net.houseNet)}`
+        : `Payment ${fmt(net.paymentAmount)} − referral ${fmt(net.referralFee)} − other brokers ${fmt(net.agci - mike)}`,
       dealId: p.deal_id,
       probability,
       artySplit: arty && arty > 0 ? arty : undefined,

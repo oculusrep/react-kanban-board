@@ -459,7 +459,7 @@ export default function CashFlowForecastPage() {
             <ArrowLeft className="h-3 w-3" />
           </button>
           <h1>Cash &amp; Profit Forecast</h1>
-          <span className="cf-sub">Operating cash, money owed out, 45-day calendar, 12-month take-home</span>
+          <span className="cf-sub">Operating cash, money owed out, 45-day calendar, take-home through the projection horizon</span>
         </div>
         <nav className="cf-tabs" aria-label="Tabs">
           {tabs.map((t) => (

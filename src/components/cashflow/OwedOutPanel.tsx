@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { CASH_CONFIG } from '../../lib/cashCalendar';
 import { usePaymentDisbursement } from '../../hooks/usePaymentDisbursement';
 import { OwedItem, fmt } from './cashEvents';
 import { Money, money } from './cfTheme';
+import ArtySplitPayPanel from '../payments/ArtySplitPayPanel';
 
 interface Props {
   owed: OwedItem[];
@@ -27,13 +28,15 @@ const TYPE_LABEL: Record<OwedItem['type'], string> = {
   referral: 'Referral fee',
   split: 'Broker split',
   split_bill: 'Open QBO Bill',
+  arty_split: 'Arty split owed',
 };
 
-/** "Money owed out": referral fees + broker splits on payments already received. */
+/** "Money owed out": referral fees, BOR payouts and broker splits on payments already received. */
 export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpenDeal, onChanged }: Props) {
   const { updateReferralPaid, updatePaymentSplitPaid } = usePaymentDisbursement();
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [openArty, setOpenArty] = useState<string | null>(null);
 
   const total = owed.reduce((t, o) => t + o.amount, 0);
   const pct = operatingBalance && operatingBalance > 0 ? Math.round((total / operatingBalance) * 100) : null;
@@ -52,7 +55,9 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
   };
 
   const markPaid = async (o: OwedItem) => {
-    const what = o.type === 'referral' ? `the ${fmt(o.amount)} referral fee to ${o.payee}` : `${o.payee}'s ${fmt(o.amount)} split`;
+    const what = o.bor
+      ? `the ${fmt(o.amount)} BOR payout to ${o.payee}`
+      : o.type === 'referral' ? `the ${fmt(o.amount)} referral fee to ${o.payee}` : `${o.payee}'s ${fmt(o.amount)} split`;
     if (!window.confirm(`Mark ${what} as paid today? This creates the QBO entry, same as the Payments tab.`)) return;
     setErr(null);
     setBusy(o.key);
@@ -98,17 +103,25 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
               const u = owedUrgency(o.daysHeld);
               const cls = u === 'red' ? 'cf-neg' : u === 'amber' ? 'cf-warn' : 'cf-pos';
               return (
-                <tr key={o.key} className={busy === o.key ? 'dim' : ''}>
+                <Fragment key={o.key}>
+                <tr className={busy === o.key ? 'dim' : ''}>
                   <td>
                     <div className="cf-strong">{o.payee}</div>
-                    <div className="cf-faint">{TYPE_LABEL[o.type]}{o.qbBillId ? ` ${o.qbBillId}` : ''}</div>
+                    <div className="cf-faint">{o.bor ? 'BOR payout' : TYPE_LABEL[o.type]}{o.qbBillId ? ` ${o.qbBillId}` : ''}</div>
                   </td>
                   <td>
                     {o.dealId ? <button onClick={() => onOpenDeal(o.dealId!)} className="cf-link">{o.deal}</button> : o.deal}
                   </td>
                   <td className="r">
                     <Money v={o.amount} cents />
-                    {o.recouped > 0 && <div className="cf-faint cf-num">after {money(o.recouped)} advance</div>}
+                    {o.type === 'arty_split' && o.arty?.advanceApplied != null ? (
+                      <div className="cf-faint cf-num">
+                        split {money(o.arty.split, true)} − {money(o.arty.advanceApplied, true)} advance applied
+                        {o.arty.netPaid > 0 && <> − {money(o.arty.netPaid, true)} paid</>}
+                      </div>
+                    ) : (
+                      o.recouped > 0 && <div className="cf-faint cf-num">after {money(o.recouped)} advance{o.type === 'arty_split' ? ' (projected — not applied yet)' : ''}</div>
+                    )}
                   </td>
                   <td className="cf-num">{o.receivedDate || '—'}</td>
                   <td className={`r cf-num ${cls}`}>{o.daysHeld ?? '?'}d</td>
@@ -125,11 +138,23 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
                   <td className="r">
                     {o.type === 'split_bill' ? (
                       <span className="cf-faint">pay in QBO</span>
+                    ) : o.type === 'arty_split' ? (
+                      <button onClick={() => setOpenArty(openArty === o.key ? null : o.key)} className="cf-btn">
+                        {o.arty?.advanceApplied != null ? 'Pay net' : 'Apply advance'} {openArty === o.key ? '▴' : '▾'}
+                      </button>
                     ) : (
                       <button disabled={busy === o.key} onClick={() => markPaid(o)} className="cf-btn">Mark paid</button>
                     )}
                   </td>
                 </tr>
+                {o.type === 'arty_split' && openArty === o.key && o.splitId && (
+                  <tr>
+                    <td colSpan={7}>
+                      <ArtySplitPayPanel paymentSplitId={o.splitId} onChanged={onChanged} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
           </tbody>
@@ -147,7 +172,7 @@ export function OwedOutPanel({ owed, operatingBalance, today, artyAdvance, onOpe
       </div>
       <div className="cf-pb cf-faint">
         Referral fees and Arty/Greg splits on client payments received in the last {CASH_CONFIG.OWED_LOOKBACK_DAYS} days, plus open
-        OVIS split Bills. Held: <span className="cf-pos">&lt;{CASH_CONFIG.OWED_AMBER_DAYS}d</span> · <span className="cf-warn">{CASH_CONFIG.OWED_AMBER_DAYS}–{CASH_CONFIG.OWED_RED_DAYS}d</span> · <span className="cf-neg">&gt;{CASH_CONFIG.OWED_RED_DAYS}d</span>.
+        OVIS split Bills. Arty splits with the advance applied stay here (any age) until the net is paid. Held: <span className="cf-pos">&lt;{CASH_CONFIG.OWED_AMBER_DAYS}d</span> · <span className="cf-warn">{CASH_CONFIG.OWED_AMBER_DAYS}–{CASH_CONFIG.OWED_RED_DAYS}d</span> · <span className="cf-neg">&gt;{CASH_CONFIG.OWED_RED_DAYS}d</span>.
       </div>
     </div>
   );

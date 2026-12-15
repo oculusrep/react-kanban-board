@@ -12,7 +12,7 @@ export interface ProjectionBundle {
   topInflows: { label: string; date: string; amount: number; probability: number }[];
 }
 
-/** Both 12-month scenarios from one data load. Each scenario re-applies Arty advances and the tax reserve. */
+/** Both projection scenarios from one data load. Each scenario re-applies Arty advances and the tax reserve. */
 export function computeProjections(data: CashData, today: string): ProjectionBundle {
   const horizon = projectionHorizonDays(today);
   const end = addDays(today, horizon - 1);

@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabaseClient';
 import { BrokerPaymentSplit } from '../../types/payment-dashboard';
 import DatePickerInput from './DatePickerInput';
 import ArtyCommissionEmailModal from './ArtyCommissionEmailModal';
+import ArtySplitPayPanel, { ArtyDrawNetBoxes, useArtySplitState } from './ArtySplitPayPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { dealDocsGateReason, overrideMarkSplitPaid, payGate } from '../../lib/dealDocs';
 
@@ -43,6 +44,9 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
   const [showArtyEmailModal, setShowArtyEmailModal] = useState(false);
 
   const isArty = split.broker_name?.toLowerCase().includes('arty');
+  // Arty: two-step paid (advance applied, then net paid) replaces the checkbox. docs/ARTY_SPLIT_TWO_STEP_PAID.md
+  const [showArtySteps, setShowArtySteps] = useState(false);
+  const artySplit = useArtySplitState(isArty ? split.payment_split_id : null);
 
   const formatCurrency = (amount: number | null) => {
     if (amount === null) return '-';
@@ -57,15 +61,6 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
   const formatPercent = (percent: number | null) => {
     if (percent === null) return '';
     return `${Math.round(percent)}%`;
-  };
-
-  const formatDate = (dateString: string | null) => {
-    if (!dateString) return '';
-    return new Date(dateString).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
   };
 
   const getLocalDateString = () => {
@@ -395,15 +390,6 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
         <td className="px-2 py-2 text-sm text-gray-900">
           <div className="flex items-center gap-2">
             {split.broker_name}
-            {isArty && !localPaid && (
-              <button
-                onClick={() => setShowArtyEmailModal(true)}
-                className="px-2 py-0.5 text-xs bg-emerald-100 text-emerald-700 rounded hover:bg-emerald-200 font-medium"
-                title="Preview email, calculate net pay with draw balance, and mark paid"
-              >
-                Net Pay
-              </button>
-            )}
           </div>
         </td>
         <td className="px-2 py-2 text-sm text-center">
@@ -428,6 +414,9 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
           {formatCurrency(split.split_broker_total)}
         </td>
         <td className="px-2 py-2 text-sm">
+          {isArty ? (
+            <ArtyDrawNetBoxes state={artySplit.state} open={showArtySteps} onClick={() => setShowArtySteps((v) => !v)} />
+          ) : (
           <div className="flex items-center space-x-2">
             <input
               type="checkbox"
@@ -447,8 +436,22 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
               />
             )}
           </div>
+          )}
         </td>
       </tr>
+      {isArty && showArtySteps && (
+        <tr>
+          <td colSpan={7} className="px-2 py-2" style={{ backgroundColor: '#F8FAFC' }}>
+            <ArtySplitPayPanel
+              paymentSplitId={split.payment_split_id}
+              onChanged={() => {
+                void artySplit.reload();
+                onUpdate();
+              }}
+            />
+          </td>
+        </tr>
+      )}
     </>
   );
 };

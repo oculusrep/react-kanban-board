@@ -104,6 +104,7 @@ import FinanceSettingsPage from "./pages/admin/FinanceSettingsPage";
 import MerchantAdminPage from "./pages/admin/MerchantAdminPage";
 import LayerManagementPage from "./pages/LayerManagementPage";
 import ArtyDrawReportPage from "./pages/ArtyDrawReportPage";
+import ArtyStatementPage from "./pages/ArtyStatementPage";
 import MikeIsOwedReportPage from "./pages/MikeIsOwedReportPage";
 import UnpaidReferralFeesReportPage from "./pages/UnpaidReferralFeesReportPage";
 import StarbucksTargetAreasReportPage from "./pages/StarbucksTargetAreasReportPage";
@@ -223,6 +224,7 @@ function App() {
           <Route path="reports/goal-dashboard" element={<CoachRoute><PermissionRoute permissions={['can_view_goal_dashboard']}><GoalDashboardPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/cashflow-dashboard" element={<CoachRoute><CashflowDashboardPage /></CoachRoute>} />
           <Route path="reports/arty-draw" element={<CoachRoute><PermissionRoute permissions={['can_view_arty_draw_report']}><ArtyDrawReportPage /></PermissionRoute></CoachRoute>} />
+          <Route path="reports/arty-statement" element={<CoachRoute><PermissionRoute permissions={['can_view_arty_draw_report']}><ArtyStatementPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/mike-is-owed" element={<CoachRoute><PermissionRoute permissions={['can_view_mike_is_owed_report']}><MikeIsOwedReportPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/unpaid-referral-fees" element={<CoachRoute><PermissionRoute permissions={['can_view_unpaid_referral_fees_report']}><UnpaidReferralFeesReportPage /></PermissionRoute></CoachRoute>} />
           <Route path="reports/starbucks-target-areas" element={<CoachRoute><StarbucksTargetAreasReportPage /></CoachRoute>} />

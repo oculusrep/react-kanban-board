@@ -197,7 +197,7 @@ export async function refreshOvisBillBalances(
 ): Promise<{ checked: number; open: number }> {
   const { data: entries, error } = await supabase
     .from('qb_commission_entry')
-    .select('id, qb_entity_id')
+    .select('id, qb_entity_id, payment_split_id')
     .eq('qb_entity_type', 'Bill')
     .eq('status', 'created')
   if (error) throw new Error(`Failed to load OVIS bills: ${error.message}`)
@@ -226,5 +226,46 @@ export async function refreshOvisBillBalances(
       .update({ qb_open_balance: bal, qb_balance_checked_at: checkedAt })
       .eq('id', e.id)
   }
+  await settlePayrollMatchedArtySplits(supabase, entries, balances)
   return { checked: entries.length, open }
+}
+
+/**
+ * Arty two-step paid (docs/ARTY_SPLIT_TWO_STEP_PAID.md): a net paid "via payroll" is recorded in OVIS
+ * only, and the split waits for Mike to match the payroll transaction to the split Bill in QBO. Once
+ * QBO reports that Bill closed (Balance 0) and OVIS's advance + net payments cover the split, mark it paid.
+ * Only Bills QBO actually returned count — a Bill missing from the query (deleted) never settles a split.
+ */
+async function settlePayrollMatchedArtySplits(
+  supabase: SupabaseClient,
+  entries: { qb_entity_id: string; payment_split_id: string | null }[],
+  balances: Map<string, number>
+): Promise<void> {
+  const closedSplitIds = entries
+    .filter((e) => e.payment_split_id && balances.has(e.qb_entity_id) && (balances.get(e.qb_entity_id) ?? 1) <= 0.005)
+    .map((e) => e.payment_split_id as string)
+  if (closedSplitIds.length === 0) return
+  const { data: splits, error } = await supabase
+    .from('payment_split')
+    .select('id, split_broker_total, paid, arty_advance_applied_usd')
+    .in('id', closedSplitIds)
+    .eq('paid', false)
+    .not('arty_advance_applied_usd', 'is', null)
+  if (error) {
+    console.error('[cash-refresh] payroll settle: could not load splits', error.message)
+    return
+  }
+  for (const s of splits || []) {
+    const { data: rows } = await supabase
+      .from('payment_split_net_payment')
+      .select('amount, paid_date, method')
+      .eq('payment_split_id', s.id)
+    const net = (rows || []).reduce((t, r) => t + Number(r.amount || 0), 0)
+    const covered = Number(s.arty_advance_applied_usd) + net >= Number(s.split_broker_total) - 0.005
+    if (!covered || !(rows || []).some((r) => r.method === 'payroll')) continue
+    const paidDate = (rows || []).map((r) => r.paid_date as string).sort().pop()!
+    const { error: upErr } = await supabase.from('payment_split').update({ paid: true, paid_date: paidDate }).eq('id', s.id)
+    if (upErr) console.error(`[cash-refresh] payroll settle: could not mark split ${s.id} paid`, upErr.message)
+    else console.log(`[cash-refresh] Arty split ${s.id} marked paid — Bill closed in QBO (payroll match)`)
+  }
 }

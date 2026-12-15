@@ -1,5 +1,5 @@
 /**
- * 12-month cash projection, owner take-home and steady owner pay. Pure logic.
+ * Cash projection (CASH_CONFIG.PROJECTION_MONTHS months), owner take-home and steady owner pay. Pure logic.
  * See docs/CASH_FLOW_DASHBOARD_AUDIT.md ("v1.5", "v1.6").
  *
  * Day by day from the Operating book balance:
@@ -90,11 +90,20 @@ export function scenarioEvents(events: CashEvent[], upside: CashEvent[], scenari
   ];
 }
 
+/** Last day of the projection horizon (YYYY-MM-DD): end of the month PROJECTION_MONTHS − 1 months out. */
+export function projectionHorizonEnd(today: string, months: number = CASH_CONFIG.PROJECTION_MONTHS): string {
+  const [y, m] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + months, 0)).toISOString().slice(0, 10);
+}
+
+/** "Dec 2028" — the last month of the projection horizon, for labels. */
+export function projectionHorizonLabel(today: string, months: number = CASH_CONFIG.PROJECTION_MONTHS): string {
+  return monthLabel(projectionHorizonEnd(today, months).slice(0, 7));
+}
+
 /** Horizon in days covering this month + the next PROJECTION_MONTHS − 1 months. */
 export function projectionHorizonDays(today: string, months: number = CASH_CONFIG.PROJECTION_MONTHS): number {
-  const [y, m] = today.split('-').map(Number);
-  const end = new Date(Date.UTC(y, m - 1 + months, 0)).toISOString().slice(0, 10);
-  return daysBetween(today, end) + 1;
+  return daysBetween(today, projectionHorizonEnd(today, months)) + 1;
 }
 
 export function buildProjection(opts: {
