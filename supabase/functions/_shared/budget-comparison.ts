@@ -140,21 +140,33 @@ export function parsePnlByMonth(report: any): PnlParse {
   };
 
   // deno-lint-ignore no-explicit-any
+  const add = (colData: any[]) => {
+    const name = colData[0]?.value ?? '';
+    const id = colData[0]?.id ?? null;
+    const months = zeros();
+    for (const [i, m] of colMonth) months[m] += money(colData[i]?.value);
+    if (months.every((x) => x === 0)) return;
+    if (id) {
+      const prev = byAccount.get(id);
+      if (prev) prev.months = prev.months.map((x, k) => x + months[k]);
+      else byAccount.set(id, { name, months });
+    } else {
+      noId.push({ name, months });
+    }
+  };
+
+  // deno-lint-ignore no-explicit-any
   const walk = (rows: any[]) => {
     for (const row of rows ?? []) {
-      if (row.ColData && !row.Rows) {
-        const name = row.ColData[0]?.value ?? '';
-        const id = row.ColData[0]?.id ?? null;
-        const months = zeros();
-        for (const [i, m] of colMonth) months[m] += money(row.ColData[i]?.value);
-        if (months.every((x) => x === 0)) continue;
-        if (id) {
-          const prev = byAccount.get(id);
-          if (prev) prev.months = prev.months.map((x, k) => x + months[k]);
-          else byAccount.set(id, { name, months });
-        } else {
-          noId.push({ name, months });
-        }
+      if (row.ColData && !row.Rows) add(row.ColData);
+      if (row.Header?.ColData && row.Rows?.Row) {
+        // A parent account's OWN postings are on its Header row in the monthly P&L (verified against the
+        // live report 2026-12-15: Accounting/Tax Prep, Office, Bank Charges / Fees… were otherwise $0).
+        // Some report shapes instead show them as a child Data row with the parent's id; count only one.
+        const headerId = row.Header.ColData[0]?.id;
+        // deno-lint-ignore no-explicit-any
+        const childHasOwn = row.Rows.Row.some((r: any) => r.ColData && !r.Rows && headerId && r.ColData[0]?.id === headerId);
+        if (!childHasOwn) add(row.Header.ColData);
       }
       if (row.Rows?.Row) walk(row.Rows.Row);
     }

@@ -28,10 +28,14 @@ the editor), with:
 
 ### Editing 2027
 
-- Click a 2027 cell, type, Enter (or click away) saves immediately to the 2027 `account_budget` row (upsert on
-  `qb_account_id, year`; only the month columns are written, so `notes` / `is_recurring` are kept).
+- Every 2027 cell is an input box (no click-to-edit). Type and press **Enter** (saves, moves down the column), **Tab**
+  (saves, moves right; in Annual that is the next line), **Shift+Enter / Shift+Tab / arrows** to go back, **Esc** reverts.
+  Clicking away also saves. Unchanged cells write nothing. A box with an unsaved value gets a terracotta border.
+- Saves go straight to the 2027 `account_budget` row (upsert on `qb_account_id, year`; only the month columns are
+  written, so `notes` / `is_recurring` are kept).
 - Editing the **annual** figure spreads it over the months in the line's existing proportions (even split if the
   line had none); rounding cents go on the last month that has an amount.
+- Rollup ("total") rows are sums and are not editable; edit the lines under them.
 - Switching back to the editor reloads it, so its stale state can't overwrite Planning edits. Switching to
   Planning with unsaved editor changes asks first.
 
@@ -70,7 +74,16 @@ No migration.
 
 ### Creating lines for unbudgeted spend
 
-Lines flagged "No 2026 budget" that also have no 2027 budget get a **+ Create 2027 line** button. It opens the 2027
-annual cell prefilled with the 2026 actual (rounded); edit it, Enter saves a new 2027 `account_budget` row (spread
+Lines flagged "No 2026 budget" that also have no 2027 budget get a **+ Create 2027 line** button. It puts the 2026
+actual (rounded) into the line's 2027 box and focuses it; edit it, Enter saves a new 2027 `account_budget` row (spread
 evenly over the months), Esc cancels. Nothing is written until you confirm. It creates **2027** lines only — the
 2026 budget is not changed by this view. Any line's 2027 cell can also be typed into directly; that creates the row too.
+
+## Parser note: parent accounts' own postings (fixed 2026-12-15)
+
+In the **monthly** P&L (`summarize_column_by=Month`) QuickBooks puts a parent account's own postings on the parent's
+section **Header** row, not on a child row named like the parent. The first version read only Data rows, so parents'
+own amounts were dropped (Accounting/Tax Prep $3,150, Anthropic – ClaudAi $2,283, Bank Charges / Fees $895, Office,
+Taxes & Licenses, Auto…) and the lines came to $141,209 against the P&L's $146,364. The parser now reads the Header
+amounts too (and skips them if a same-id child row exists, to avoid counting twice). The reconciliation card on the
+page and `reconciliation.difference` in the MCP output should be $0; if it isn't, the lines are missing something.
