@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { RefreshCw, ChevronDown, ChevronRight } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
 
@@ -126,6 +126,102 @@ function sumLines(lines: Line[]) {
   };
 }
 
+const parseAmount = (s: string) => r2(parseFloat(s.replace(/[,$\s]/g, '')) || 0);
+const plain = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+
+/** Move focus between 2027 inputs: down/up stay in the same column, next/prev follow reading order. */
+function movePlanFocus(from: HTMLInputElement, dir: 'down' | 'up' | 'next' | 'prev') {
+  const all = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-plan-cell]'));
+  const i = all.indexOf(from);
+  if (i < 0) return;
+  let target: HTMLInputElement | undefined;
+  if (dir === 'next') target = all[i + 1];
+  else if (dir === 'prev') target = all[i - 1];
+  else {
+    const col = from.dataset.planCol;
+    const pool = dir === 'down' ? all.slice(i + 1) : all.slice(0, i).reverse();
+    target = pool.find((el) => el.dataset.planCol === col);
+  }
+  if (target) { target.focus(); target.select(); }
+}
+
+/**
+ * Always-visible 2027 budget input. Saves when the value changed and you press Enter / Tab / an arrow
+ * key or click away; Enter and arrows move down/up the column, Tab moves right (Shift reverses). Esc reverts.
+ */
+function PlanInput({ value, onCommit, lineId, col, saving, prefill, wide }: {
+  value: number;
+  onCommit: (v: number) => void;
+  lineId: string;
+  col: string;
+  saving: boolean;
+  prefill?: { value: number; n: number };
+  wide?: boolean;
+}) {
+  const [draft, setDraft] = useState(plain(value));
+  const focused = useRef(false);
+  const lastCommitted = useRef<number | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    lastCommitted.current = null;
+    if (!focused.current) setDraft(plain(value));
+  }, [value]);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setDraft(plain(prefill.value));
+    ref.current?.focus();
+    requestAnimationFrame(() => ref.current?.select());
+  }, [prefill?.n]);
+
+  const commit = () => {
+    const v = parseAmount(draft);
+    if (v !== (lastCommitted.current ?? value)) {
+      lastCommitted.current = v;
+      onCommit(v);
+    }
+  };
+
+  const dirty = parseAmount(draft) !== value && lastCommitted.current === null;
+  return (
+    <input
+      ref={ref}
+      data-plan-cell=""
+      data-plan-col={col}
+      data-plan-id={lineId}
+      type="text"
+      inputMode="decimal"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onFocus={(e) => { focused.current = true; e.target.select(); }}
+      onBlur={() => { focused.current = false; commit(); }}
+      onKeyDown={(e) => {
+        const el = e.currentTarget;
+        if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          commit();
+          movePlanFocus(el, e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? 'up' : 'down');
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          commit();
+          movePlanFocus(el, e.shiftKey ? 'prev' : 'next');
+        } else if (e.key === 'Escape') {
+          setDraft(plain(value));
+          lastCommitted.current = null;
+        }
+      }}
+      className={`${wide ? 'w-28' : 'w-20'} px-2 py-1 text-right text-sm rounded bg-white focus:outline-none focus:ring-2`}
+      style={{
+        border: `1px solid ${dirty ? C.terracotta : C.slate}`,
+        color: C.midnight,
+        opacity: saving ? 0.5 : 1,
+      }}
+      title="Type an amount. Enter saves and moves down, Tab saves and moves right, Esc reverts."
+    />
+  );
+}
+
 export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: number; yearBudget: number }) {
   const [data, setData] = useState<Comparison | null>(null);
   const [loading, setLoading] = useState(true);
@@ -133,9 +229,8 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
   const [mode, setMode] = useState<Mode>('annual');
   const [filter, setFilter] = useState<Filter>('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [editing, setEditing] = useState<{ id: string; field: 'annual' | number } | null>(null);
-  const [editValue, setEditValue] = useState('');
-  const [savingId, setSavingId] = useState<string | null>(null);
+  const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
+  const [prefill, setPrefill] = useState<{ id: string; value: number; n: number } | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const load = async () => {
@@ -177,13 +272,14 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
   }), [lines]);
 
   const savePlan = async (line: Line, plan: number[]) => {
-    setSavingId(line.qb_account_id);
+    const id = line.qb_account_id;
+    setSavingIds((s) => new Set(s).add(id));
     setMessage(null);
     const row: Record<string, unknown> = { qb_account_id: line.qb_account_id, year: yearBudget };
     MONTHS.forEach((m, i) => { row[m] = plan[i]; });
     // Upsert writes only the month columns, so notes / is_recurring on an existing row stay as they are.
     const { error: saveError } = await supabase.from('account_budget').upsert(row, { onConflict: 'qb_account_id,year' });
-    setSavingId(null);
+    setSavingIds((s) => { const n = new Set(s); n.delete(id); return n; });
     if (saveError) {
       setMessage({ type: 'error', text: `Not saved — ${line.name}: ${saveError.message}` });
       return;
@@ -192,64 +288,35 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
     setMessage({ type: 'success', text: `Saved ${yearBudget} budget for ${line.name}: ${fmt(total(plan))}` });
   };
 
-  const startEdit = (line: Line, field: 'annual' | number) => {
-    setEditing({ id: line.qb_account_id, field });
-    const v = field === 'annual' ? line.budget_plan_year_total : line.budget_plan_year[field];
-    setEditValue(String(v));
-  };
-
-  // "Create budget line" for spend with no budget: opens the year_budget annual cell prefilled with the
-  // year_actual actual (rounded). Nothing is written until Enter / click-away; Esc cancels.
+  // "Create budget line" for spend with no budget: puts the year_actual actual (rounded) into the line's
+  // annual 2027 input and focuses it. Nothing is written until Enter / Tab / click-away; Esc reverts.
   const startCreate = (line: Line) => {
     setMode('annual');
-    setEditing({ id: line.qb_account_id, field: 'annual' });
-    setEditValue(String(Math.round(line.actual_total)));
+    setPrefill((p) => ({ id: line.qb_account_id, value: Math.round(line.actual_total), n: (p?.n ?? 0) + 1 }));
   };
 
-  const commitEdit = (line: Line) => {
-    if (!editing) return;
-    const value = r2(parseFloat(editValue.replace(/[,$]/g, '')) || 0);
-    const plan = editing.field === 'annual'
-      ? spreadAnnual(line.budget_plan_year, value)
-      : line.budget_plan_year.map((m, i) => (i === editing.field ? value : m));
-    setEditing(null);
-    const unchanged = plan.every((m, i) => m === line.budget_plan_year[i]);
-    if (!unchanged) savePlan(line, plan);
+  // Annual edits keep the line's existing monthly proportions (even split if none); monthly edits change one month.
+  const commitPlan = (line: Line, field: 'annual' | number, value: number) => {
+    // Use the freshest copy of the line: an earlier save in this session may have changed its months.
+    const current = data?.lines.find((l) => l.qb_account_id === line.qb_account_id) ?? line;
+    const plan = field === 'annual'
+      ? spreadAnnual(current.budget_plan_year, value)
+      : current.budget_plan_year.map((m, i) => (i === field ? value : m));
+    if (plan.every((m, i) => m === current.budget_plan_year[i])) return;
+    savePlan(current, plan);
   };
 
-  const editCell = (line: Line, field: 'annual' | number, value: number) => {
-    const isEditing = editing?.id === line.qb_account_id && editing.field === field;
-    if (isEditing) {
-      return (
-        <input
-          autoFocus
-          type="text"
-          inputMode="decimal"
-          value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
-          onBlur={() => commitEdit(line)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commitEdit(line);
-            if (e.key === 'Escape') setEditing(null);
-          }}
-          className="w-24 px-1 py-0.5 text-right text-sm rounded"
-          style={{ border: `1px solid ${C.midnight}` }}
-        />
-      );
-    }
-    return (
-      <button
-        type="button"
-        onClick={() => startEdit(line, field)}
-        disabled={savingId === line.qb_account_id}
-        className="w-full text-right px-1 py-0.5 rounded hover:bg-blue-50"
-        style={{ color: C.midnight, borderBottom: `1px dashed ${C.slate}` }}
-        title={field === 'annual' ? 'Click to edit. The new annual is spread over the months in the same proportions as now (evenly if none).' : 'Click to edit'}
-      >
-        {savingId === line.qb_account_id ? '…' : fmt(value)}
-      </button>
-    );
-  };
+  const editCell = (line: Line, field: 'annual' | number, value: number) => (
+    <PlanInput
+      value={value}
+      lineId={line.qb_account_id}
+      col={String(field)}
+      wide={field === 'annual'}
+      saving={savingIds.has(line.qb_account_id)}
+      prefill={field === 'annual' && prefill?.id === line.qb_account_id ? prefill : undefined}
+      onCommit={(v) => commitPlan(line, field, v)}
+    />
+  );
 
   const partialMonth = data?.actuals_period.last_month_partial ? data.actuals_period.through_month - 1 : -1;
   const throughMonth = data?.actuals_period.through_month ?? 12;
@@ -277,13 +344,13 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
           No {yearActual} budget
         </span>
       )}
-      {line.flags.unbudgeted && line.budget_plan_year_total === 0 && !(editing?.id === line.qb_account_id) && (
+      {line.flags.unbudgeted && line.budget_plan_year_total === 0 && (
         <button
           type="button"
           onClick={() => startCreate(line)}
           className="ml-2 text-[10px] px-1.5 py-0.5 rounded"
           style={{ backgroundColor: C.midnight, color: '#FFFFFF' }}
-          title={`Creates a ${yearBudget} budget line, prefilled with the ${yearActual} actual. Edit the amount, Enter to save, Esc to cancel.`}
+          title={`Puts the ${yearActual} actual into the ${yearBudget} budget box. Adjust it, then Enter to save, Esc to cancel.`}
         >
           + Create {yearBudget} line
         </button>
@@ -308,7 +375,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
           <td className={cls} style={{ color: C.steel }}>{fmt(s.actualTotal)}</td>
           <td className={cls} style={varianceStyle(s.variance)}>{fmt(s.variance)}</td>
           <td className={cls} style={varianceStyle(s.variance)}>{fmtPct(s.variancePct)}</td>
-          <td className={cls}>{line ? editCell(line, 'annual', s.planTotal) : <span style={{ color: C.midnight }}>{fmt(s.planTotal)}</span>}</td>
+          <td className={cls}>{line ? editCell(line, 'annual', s.planTotal) : <span style={{ color: C.steel }} title="Total of the lines below. Edit those lines.">{fmt(s.planTotal)}</span>}</td>
           <td className={cls} style={{ color: C.steel }}>{fmt(vsActual)} <span className="text-xs text-gray-400">{fmtPct(pct(vsActual, s.actualTotal))}</span></td>
         </>
       );
@@ -323,7 +390,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
               <td className={cls} style={{ color: C.midnight, borderLeft: `1px solid ${C.slate}` }}>{fmt(s.budget[i])}</td>
               <td className={cls} style={{ color: future ? '#CBD5E1' : C.steel }}>{future ? '—' : fmt(s.actual[i])}</td>
               <td className={cls} style={future ? { color: '#CBD5E1' } : varianceStyle(v)}>{future ? '—' : fmt(v)}</td>
-              <td className={cls}>{line ? editCell(line, i, s.plan[i]) : <span style={{ color: C.midnight }}>{fmt(s.plan[i])}</span>}</td>
+              <td className={cls}>{line ? editCell(line, i, s.plan[i]) : <span style={{ color: C.steel }} title="Total of the lines below. Edit those lines.">{fmt(s.plan[i])}</span>}</td>
             </Fragment>
           );
         })}
@@ -434,8 +501,7 @@ export function BudgetComparisonView({ yearActual, yearBudget }: { yearActual: n
         <p className="text-xs mb-3" style={{ color: C.steel }}>
           {yearActual} actual: QuickBooks P&amp;L (accrual), {data.actuals_period.start} to {data.actuals_period.end}
           {data.actuals_period.partial_label ? ` — ${data.actuals_period.partial_label}` : ''}. Variance = actual minus full-year
-          budget; {yearActual} budget through {data.actuals_period.end} is {fmt(grand.budgetToDate)}. {yearBudget} budget cells save
-          on Enter.
+          budget; {yearActual} budget through {data.actuals_period.end} is {fmt(grand.budgetToDate)}. Type {yearBudget} budgets in the boxes: Enter saves and moves down, Tab moves right, Esc reverts.
         </p>
       )}
 
