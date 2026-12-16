@@ -41,6 +41,9 @@
  * approve_payout_date_proposals RPC; only after Mike approves specific proposals), set_payout_dates (WRITE, admin-only,
  * set_payout_dates RPC: hand-set estimated payout dates, logged in payout_date_change).
  *
+ * Roadmap (roadmap.ts, docs/ROADMAP_TRACKER.md): roadmap_list, roadmap_add, roadmap_update, roadmap_summary —
+ * owner-only (is_ovis_owner() as the OAuth caller; the static token acts for the owner).
+ *
  * Intel (same module, docs/KNOWLEDGE_CAPTURE.md): log_intel_note files through
  * ovis-knowledge-capture's own `file` action and so needs an OAuth caller — it
  * runs as them, like the panel does. find_intel_note reads the intel_search RPC.
@@ -74,8 +77,9 @@ import { BUDGET_COMPARISON_TOOLS, toolGetBudgetComparison } from './budget_compa
 import { CASH_PLAN_TOOLS, toolSetCashPlanStatus } from './cash_plan.ts';
 import { SITE_RESEARCH_TOOL_IMPLS, SITE_RESEARCH_TOOLS } from './site_research.ts';
 import { DEAL_DOCS_TOOL_IMPLS, DEAL_DOCS_TOOLS } from './deal_docs.ts';
+import { ROADMAP_TOOL_IMPLS, ROADMAP_TOOLS } from './roadmap.ts';
 
-const SERVER_INFO = { name: 'ovis-mcp', version: '0.11.0' };
+const SERVER_INFO = { name: 'ovis-mcp', version: '0.12.0' };
 
 /** Link that opens a listing's review panel in OVIS (timeline, sources, conflicts, comp). */
 const OVIS_ORIGIN = 'https://ovis.oculusrep.com';
@@ -210,7 +214,7 @@ const LISTING_TOOLS = [
 ] as const;
 
 /** What tools/list answers: the listing tools, the voice-triage desk, cash (admin-only), then Site Story (read-only). */
-const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS, ...OWNER_CASH_TOOLS, ...BUDGET_COPY_TOOLS, ...BUDGET_COMPARISON_TOOLS, ...CASH_PLAN_TOOLS, ...SITE_RESEARCH_TOOLS, ...DEAL_DOCS_TOOLS];
+const TOOLS = [...LISTING_TOOLS, ...VOICE_TOOLS, ...CASH_TOOLS, ...OWNER_CASH_TOOLS, ...BUDGET_COPY_TOOLS, ...BUDGET_COMPARISON_TOOLS, ...CASH_PLAN_TOOLS, ...SITE_RESEARCH_TOOLS, ...DEAL_DOCS_TOOLS, ...ROADMAP_TOOLS];
 
 // ----------------------------------------------------------------------------
 // Auth
@@ -693,6 +697,13 @@ const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unkn
     (args: unknown, caller: Caller) => impl(args, {
       service: getService(), caller, supabaseUrl: SUPABASE_URL, anonKey: Deno.env.get('SUPABASE_ANON_KEY')!,
       invoke: (fn, body) => invokeFunction(fn, body),
+      fail: (m) => new ToolError(m),
+    }),
+  ])),
+  ...Object.fromEntries(Object.entries(ROADMAP_TOOL_IMPLS).map(([name, impl]) => [
+    name,
+    (args: unknown, caller: Caller) => impl(args, {
+      service: getService(), caller, supabaseUrl: SUPABASE_URL, anonKey: Deno.env.get('SUPABASE_ANON_KEY')!,
       fail: (m) => new ToolError(m),
     }),
   ])),
