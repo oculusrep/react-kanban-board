@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import { useIsOwner } from "./OwnerRoute";
 import { usePermissions } from "../hooks/usePermissions";
 import { useBrokerLiteAccess } from "../hooks/useBrokerLiteAccess";
 import MasterSearchBox from "./MasterSearchBox";
@@ -176,6 +177,7 @@ export default function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, signOut, userRole } = useAuth();
+  const { isOwner } = useIsOwner();
   const { hasPermission } = usePermissions();
   const { canAccess } = useBrokerLiteAccess();
   // 2025 Rob Report: same rule as its route in App.tsx (closed to broker_lite).
@@ -687,6 +689,17 @@ export default function Navbar() {
                       className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors font-medium"
                     >
                       💵 Finance
+                    </button>
+                  )}
+                  {isOwner && (
+                    <button
+                      onClick={() => {
+                        navigate('/admin/roadmap');
+                        setIsReportsMenuOpen(false);
+                      }}
+                      className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors font-medium"
+                    >
+                      🗺️ Roadmap
                     </button>
                   )}
                   {(userRole === 'admin' || hasPermission('can_access_gmail_integration')) && (
@@ -1413,6 +1426,17 @@ export default function Navbar() {
                     className="w-full text-left px-4 py-2 rounded hover:bg-blue-50 text-gray-700"
                   >
                     💵 Finance
+                  </button>
+                )}
+                {isOwner && (
+                  <button
+                    onClick={() => {
+                      navigate('/admin/roadmap');
+                      setIsMobileMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2 rounded hover:bg-blue-50 text-gray-700"
+                  >
+                    🗺️ Roadmap
                   </button>
                 )}
                 {(userRole === 'admin' || hasPermission('can_access_gmail_integration')) && (

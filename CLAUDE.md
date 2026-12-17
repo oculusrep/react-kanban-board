@@ -28,6 +28,14 @@ Notes:
 
 Report each check as passed or failed in one line each, then a plain yes or no. If anything fails, say what it is and offer to fix it (commit, push, merge, deploy); do not archive on his behalf.
 
+## Roadmap: update it at the end of every session
+
+OVIS keeps a project roadmap in `public.roadmap_item`, exposed through the OVIS MCP (`roadmap_list`, `roadmap_add`, `roadmap_update`, `roadmap_summary`) and at `/admin/roadmap`. See [docs/ROADMAP_TRACKER.md](docs/ROADMAP_TRACKER.md).
+
+- **At the end of every session**, call `roadmap_update` for every roadmap item worked on: set `status`, `branch`, and a 1-2 line `notes` "left off / next".
+- **New feature ideas** that come up: `roadmap_list` first to avoid a duplicate, then `roadmap_add`.
+- If the session has no OVIS MCP connection, say so and give Mike the exact updates to make instead of skipping them.
+
 ## Database Migrations
 
 **`supabase db push` does not work in this repo. Use the psql fallback, and always record the migration explicitly.**

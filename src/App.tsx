@@ -96,6 +96,7 @@ import FinanceHubPage from "./pages/FinanceHubPage";
 import OwnerCashPage from "./pages/OwnerCashPage";
 import FamilyCashPage from "./pages/FamilyCashPage";
 import CashPlanPage from "./pages/CashPlanPage";
+import RoadmapPage from "./pages/RoadmapPage";
 import OwnerRoute from "./components/OwnerRoute";
 import PortalUserManagementPage from "./pages/PortalUserManagementPage";
 import PortalEmailSettingsPage from "./pages/PortalEmailSettingsPage";
@@ -250,6 +251,7 @@ function App() {
           <Route path="admin/finance" element={<AdminRoute><FinanceHubPage /></AdminRoute>} />
           <Route path="admin/owner-cash" element={<OwnerRoute><OwnerCashPage /></OwnerRoute>} />
           <Route path="admin/cash-plan" element={<OwnerRoute><CashPlanPage /></OwnerRoute>} />
+          <Route path="admin/roadmap" element={<OwnerRoute><RoadmapPage /></OwnerRoute>} />
           <Route path="admin/finance/settings" element={<AdminRoute><FinanceSettingsPage /></AdminRoute>} />
           <Route path="admin/portal-users" element={<AdminRoute><PortalUserManagementPage /></AdminRoute>} />
           <Route path="admin/portal-email-settings" element={<AdminRoute><PortalEmailSettingsPage /></AdminRoute>} />
