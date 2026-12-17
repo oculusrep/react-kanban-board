@@ -91,39 +91,29 @@ function ensurePinStyle() {
     .merchant-pin:hover { transform: scale(1.18); }
     .merchant-pin img {
       display: block;
+      width: ${PIN_SIZE}px;
       height: ${PIN_SIZE}px;
-      width: auto;
-      max-width: 64px;
-      filter:
-        drop-shadow(0 0 2px white)
-        drop-shadow(0 0 2px white)
-        drop-shadow(0 1px 2px rgba(0,0,0,0.35));
+      border-radius: 50%;
+      object-fit: contain;
+      background: white;
+      box-shadow: 0 0 0 2px white, 0 1px 3px rgba(0,0,0,0.35);
       pointer-events: none;
     }
     .merchant-pin.closed-perm img {
-      filter:
-        grayscale(1)
-        drop-shadow(0 0 2px white)
-        drop-shadow(0 0 2px white);
+      filter: grayscale(1);
       opacity: 0.7;
     }
     .merchant-pin.closed-temp img {
-      filter:
-        saturate(0.6)
-        drop-shadow(0 0 2px white)
-        drop-shadow(0 0 2px white);
+      filter: saturate(0.6);
     }
     .merchant-pin.verifying {
       cursor: grab;
       transform: scale(1.4);
-      filter: drop-shadow(0 0 0 3px #f97316) drop-shadow(0 0 8px rgba(249,115,22,0.6));
     }
     .merchant-pin.verifying:active { cursor: grabbing; }
-    .merchant-pin.verifying img {
-      filter:
-        drop-shadow(0 0 0 2px #f97316)
-        drop-shadow(0 0 4px white)
-        drop-shadow(0 0 4px white);
+    .merchant-pin.verifying img,
+    .merchant-pin.verifying .merchant-pin-fallback {
+      box-shadow: 0 0 0 2px #f97316, 0 0 8px rgba(249,115,22,0.6);
     }
     .merchant-pin-fallback {
       width: ${PIN_SIZE}px;
