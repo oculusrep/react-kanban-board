@@ -84,11 +84,27 @@ function ensurePinStyle() {
   const style = document.createElement('style');
   style.id = MERCHANT_PIN_STYLE_ID;
   style.textContent = `
+    /* Callout: round logo bubble with a pointer whose tip sits on the location
+       (AdvancedMarkerElement anchors content at its bottom-center). */
     .merchant-pin {
       cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform-origin: bottom center;
       transition: transform 0.15s ease-out;
+      filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35));
     }
     .merchant-pin:hover { transform: scale(1.18); }
+    .merchant-pin::after {
+      content: '';
+      width: 0;
+      height: 0;
+      margin-top: 0;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 8px solid white;
+    }
     .merchant-pin img {
       display: block;
       width: ${PIN_SIZE}px;
@@ -96,7 +112,7 @@ function ensurePinStyle() {
       border-radius: 50%;
       object-fit: contain;
       background: white;
-      box-shadow: 0 0 0 2px white, 0 1px 3px rgba(0,0,0,0.35);
+      box-shadow: 0 0 0 2px white;
       pointer-events: none;
     }
     .merchant-pin.closed-perm img {
@@ -109,11 +125,13 @@ function ensurePinStyle() {
     .merchant-pin.verifying {
       cursor: grab;
       transform: scale(1.4);
+      filter: drop-shadow(0 0 6px rgba(249,115,22,0.6));
     }
     .merchant-pin.verifying:active { cursor: grabbing; }
+    .merchant-pin.verifying::after { border-top-color: #f97316; }
     .merchant-pin.verifying img,
     .merchant-pin.verifying .merchant-pin-fallback {
-      box-shadow: 0 0 0 2px #f97316, 0 0 8px rgba(249,115,22,0.6);
+      box-shadow: 0 0 0 2px #f97316;
     }
     .merchant-pin-fallback {
       width: ${PIN_SIZE}px;
@@ -127,7 +145,7 @@ function ensurePinStyle() {
       font-family: system-ui, sans-serif;
       font-weight: 600;
       font-size: 14px;
-      box-shadow: 0 0 0 2px white, 0 1px 3px rgba(0,0,0,0.35);
+      box-shadow: 0 0 0 2px white;
     }
   `;
   document.head.appendChild(style);
