@@ -24,6 +24,7 @@ import StarbucksLayer from '../components/mapping/layers/StarbucksLayer';
 import StarbucksAtlasLogosLayer from '../components/mapping/layers/StarbucksAtlasLogosLayer';
 import MerchantLayer, { type MerchantLocationWithBrand } from '../components/mapping/layers/MerchantLayer';
 import MerchantsDrawer from '../components/mapping/MerchantsDrawer';
+import AerialComposer from '../components/mapping/AerialComposer';
 import MerchantContextMenu from '../components/mapping/MerchantContextMenu';
 import StarbucksLicensedStoreLayer, { type StarbucksLicensedStore } from '../components/mapping/layers/StarbucksLicensedStoreLayer';
 import SevenElevenLayer from '../components/mapping/layers/SevenElevenLayer';
@@ -507,6 +508,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     toggleCachedDemographicsMode,
   } = useLayerManager();
   const [showMerchantsDrawer, setShowMerchantsDrawer] = useState(false);
+  // Aerial composer: session-only logo arrangement for aerial screenshots.
+  const [aerialMode, setAerialMode] = useState(false);
+  const [aerialMerchantLocations, setAerialMerchantLocations] = useState<MerchantLocationWithBrand[]>([]);
   const [verifyingMerchantLocationId, setVerifyingMerchantLocationId] = useState<string | null>(null);
   // Bumped after a merchant pin is removed so MerchantLayer re-fetches.
   const [merchantRefreshToken, setMerchantRefreshToken] = useState(0);
@@ -3130,6 +3134,28 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               </button>
 )}
 
+              {/* Aerial composer — arrange merchant logos for an aerial screenshot */}
+{canAccess('can_view_layer_merchants') && (
+<button
+                onClick={() => {
+                  setShowMerchantsDrawer(false);
+                  setAerialMode((v) => !v);
+                }}
+                disabled={!aerialMode && !layerState.merchants?.isVisible}
+                className={`h-10 px-3 rounded shadow flex items-center text-sm font-medium disabled:opacity-50 ${
+                  aerialMode ? 'bg-[#002147] text-white' : 'bg-white text-gray-700 hover:bg-gray-100'
+                }`}
+                title={
+                  layerState.merchants?.isVisible || aerialMode
+                    ? 'Aerial: group, spread and arrange merchant logos for a screenshot'
+                    : 'Turn on merchant logos first (Merchants button)'
+                }
+                style={{ boxShadow: '0 2px 6px rgba(0,0,0,0.3)' }}
+              >
+                <span>Aerial</span>
+              </button>
+)}
+
 {/* Layers Button */}
               <div className="relative">
                 <button
@@ -4034,7 +4060,21 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
               // a data-quality action any user should be able to take.
               onMerchantRightClick={handleMerchantRightClick}
               refreshToken={merchantRefreshToken}
+              suppressMarkers={aerialMode}
+              onLocationsChange={setAerialMerchantLocations}
             />
+            {aerialMode && mapInstance && (
+              <AerialComposer
+                map={mapInstance}
+                locations={aerialMerchantLocations}
+                cleanView={presentationMode}
+                onEnterCleanView={() => setPresentationMode(true)}
+                onExit={() => {
+                  setPresentationMode(false);
+                  setAerialMode(false);
+                }}
+              />
+            )}
             <MerchantsDrawer
               isOpen={showMerchantsDrawer && !presentationMode}
               onClose={() => setShowMerchantsDrawer(false)}

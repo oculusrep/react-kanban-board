@@ -66,10 +66,14 @@ interface MerchantLayerProps {
   onMerchantRightClick?: (location: MerchantLocationWithBrand, x: number, y: number) => void;
   /** Bump to force a re-fetch — e.g. after a pin is removed globally. */
   refreshToken?: number;
+  /** Aerial composer is active: keep fetching, but draw no pins (the composer draws them). */
+  suppressMarkers?: boolean;
+  /** Reports every fetched set of locations, so the aerial composer can draw them. */
+  onLocationsChange?: (locations: MerchantLocationWithBrand[]) => void;
 }
 
 /** Verified coords take precedence over Places coords. */
-function displayCoords(loc: MerchantLocationRow): { lat: number; lng: number } {
+export function displayCoords(loc: MerchantLocationRow): { lat: number; lng: number } {
   if (loc.verified_latitude != null && loc.verified_longitude != null) {
     return { lat: loc.verified_latitude, lng: loc.verified_longitude };
   }
@@ -208,6 +212,8 @@ const MerchantLayer: React.FC<MerchantLayerProps> = ({
   onLocationVerified,
   onMerchantRightClick,
   refreshToken = 0,
+  suppressMarkers = false,
+  onLocationsChange,
 }) => {
   const [locations, setLocations] = useState<MerchantLocationWithBrand[]>([]);
   const markersRef = useRef<google.maps.marker.AdvancedMarkerElement[]>([]);
@@ -426,6 +432,10 @@ const MerchantLayer: React.FC<MerchantLayerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken]);
 
+  useEffect(() => {
+    onLocationsChange?.(locations);
+  }, [locations, onLocationsChange]);
+
   // Render / clear markers
   useEffect(() => {
     if (!map) return;
@@ -440,7 +450,8 @@ const MerchantLayer: React.FC<MerchantLayerProps> = ({
     markersRef.current.forEach((m) => (m.map = null));
     markersRef.current = [];
 
-    if (!isVisible || locations.length === 0) return;
+    if (suppressMarkers) closeOpenPopup();
+    if (!isVisible || suppressMarkers || locations.length === 0) return;
 
     let cancelled = false;
     loadMarkerLibrary()
@@ -549,6 +560,7 @@ const MerchantLayer: React.FC<MerchantLayerProps> = ({
   }, [
     map,
     isVisible,
+    suppressMarkers,
     locations,
     verifyingLocationId,
     onLocationVerified,
