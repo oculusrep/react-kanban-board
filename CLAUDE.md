@@ -39,10 +39,14 @@ Environment variables (names only; values come from the session's environment, n
 
 | Needed for | Variables |
 |---|---|
-| Migrations and SQL checks | `DATABASE_URL` (psql path), `SUPABASE_ACCESS_TOKEN` (Management API path; also used by `supabase functions deploy` when there is no saved CLI login) |
+| Migrations and SQL checks | `DATABASE_URL` (psql path). The Management API path needs no variable in cloud sessions (see below). |
 | Frontend build and dev server | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_GOOGLE_MAPS_API_KEY`, `VITE_GOOGLE_MAP_ID`, `VITE_GOOGLE_MAP_ID_NO_POI`, `VITE_GOOGLE_GEOCODING_API_KEY`, `VITE_BRANDFETCH_CLIENT_ID` |
 | Node scripts that call Supabase as service | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
 | GitHub | `gh` / git auth, provided by the session |
+
+**The Supabase token is injected automatically as an API credential, not as the `SUPABASE_ACCESS_TOKEN` variable.** Calls to `https://api.supabase.com` from a cloud session are authenticated for you (Management API queries worked this way, tested 2026-12-18), so the variable is normally unset. **Try the call before concluding the token is missing**: an unset `SUPABASE_ACCESS_TOKEN` is not a failure; a 401/403 from the API is. Don't send an `Authorization` header built from an empty variable; it can replace the injected credential (the commands below only add it when the variable is set).
+
+**Known gap, test before relying on it:** the Supabase CLI (`supabase functions deploy --use-api`, `supabase functions list`) reads its token from `SUPABASE_ACCESS_TOKEN` or a saved `supabase login`, and may not pick up the injected credential. In the first cloud session that deploys a function, check whether the CLI works without the variable, and record the result here. If it doesn't, the deploy needs a token supplied for that session, or the function is deployed from Mike's machine.
 
 Edge function secrets (`ANTHROPIC_API_KEY`, `RESEND_API_KEY`, the Google, QuickBooks, Dropbox and ZoomInfo keys, and so on) live in Supabase project secrets and are not needed in the session.
 
@@ -95,13 +99,16 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f "$F" \
   -c "INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('$V','$N') ON CONFLICT (version) DO NOTHING;"
 ```
 
-**Management API path** (no psql, or the database port is unreachable):
+**Management API path** (no psql, or the database port is unreachable). In cloud sessions the credential is injected automatically (see "Cloud sessions"); locally, set `SUPABASE_ACCESS_TOKEN`:
 ```bash
 REF=rqbvcvwbziilnycqtmnc
 q() {  # run SQL text; prints the result of the last statement
-  jq -Rs '{query: .}' | curl -sf -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
-    -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' --data-binary @-
+  local auth=(); [ -n "${SUPABASE_ACCESS_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN")
+  jq -Rs '{query: .}' | curl -sS --fail-with-body -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
+    "${auth[@]}" -H 'Content-Type: application/json' --data-binary @-
 }
+# first: confirm the API answers (a 401/403 here, not an unset variable, means no credential)
+echo 'select 1 as ok;' | q
 # rollback test: no COMMIT, so the transaction is discarded when the request ends.
 # End with the SELECT you want to see; then confirm the change is NOT present.
 { echo 'BEGIN;'; cat "$F"; cat <checks>.sql; } | q

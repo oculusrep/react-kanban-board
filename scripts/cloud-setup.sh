@@ -38,7 +38,14 @@ else
 fi
 
 echo "== environment check (names only)"
-for v in DATABASE_URL SUPABASE_ACCESS_TOKEN SUPABASE_URL VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY; do
+for v in DATABASE_URL SUPABASE_URL VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY; do
   if [ -n "${!v:-}" ]; then echo "  set:     $v"; else echo "  missing: $v"; fi
 done
+# The Supabase Management API token is injected as an API credential in cloud sessions,
+# not as SUPABASE_ACCESS_TOKEN, so an unset variable is expected. Check the API itself.
+auth=(); [ -n "${SUPABASE_ACCESS_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN")
+code=$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" \
+  https://api.supabase.com/v1/projects/rqbvcvwbziilnycqtmnc || true)
+echo "  Supabase Management API: HTTP $code (200 = credential works; 401/403 = none)"
+
 echo "done"
