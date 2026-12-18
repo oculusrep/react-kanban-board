@@ -27,6 +27,7 @@ import PropertyUnitSelector from '../../PropertyUnitSelector';
 import PropertyUnitsSection from '../../property/PropertyUnitsSection';
 import Toast from '../../Toast';
 import SiteSubmitDeleteDialog, { deleteSiteSubmits } from '../../shared/SiteSubmitDeleteDialog';
+import { useEditableContacts } from '../../../hooks/useEditableContacts';
 import AssignmentSelector from '../AssignmentSelector';
 import { AssignmentSearchResult } from '../../../hooks/useAssignmentSearch';
 import AddAssignmentModal from '../../AddAssignmentModal';
@@ -201,6 +202,7 @@ const ContactsTabContent: React.FC<{
   onEditContact?: (contactId: string | null, propertyId: string) => void;
 }> = ({ propertyId, onEditContact }) => {
   const [contacts, setContacts] = useState<any[]>([]);
+  const canEditContact = useEditableContacts(contacts.map((c: any) => c.id));
   const [loading, setLoading] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showContactForm, setShowContactForm] = useState(false);
@@ -359,6 +361,7 @@ const ContactsTabContent: React.FC<{
                             <span className="w-2 h-2 bg-blue-400 rounded-full"></span>
                             <span className="font-medium text-blue-900">Contact Details</span>
                           </div>
+                          {canEditContact(contact.id) && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -374,6 +377,7 @@ const ContactsTabContent: React.FC<{
                           >
                             Edit
                           </button>
+                          )}
                         </div>
                         <div className="space-y-1 ml-4">
                           {contact.title && (

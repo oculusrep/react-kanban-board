@@ -4,6 +4,7 @@ import { usePropertyContacts } from '../../hooks/usePropertyContacts';
 import { supabase } from '../../lib/supabaseClient';
 import AddPropertyContactModal from './AddPropertyContactModal';
 import ContactFormModal from '../ContactFormModal';
+import { useEditableContacts } from '../../hooks/useEditableContacts';
 
 interface PropertyContactsTabProps {
   propertyId: string;
@@ -16,6 +17,7 @@ interface PropertyContactsTabProps {
  */
 export default function PropertyContactsTab({ propertyId }: PropertyContactsTabProps) {
   const { contacts, loading, error, refetch } = usePropertyContacts({ propertyId });
+  const canEditContact = useEditableContacts(contacts.map(c => c.id));
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
@@ -184,6 +186,7 @@ export default function PropertyContactsTab({ propertyId }: PropertyContactsTabP
                         <span className="w-2 h-2 bg-blue-400 rounded-full"></span>
                         <span className="font-medium text-blue-900">Contact Details</span>
                       </div>
+                      {canEditContact(contact.id) && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -194,6 +197,7 @@ export default function PropertyContactsTab({ propertyId }: PropertyContactsTabP
                       >
                         Edit
                       </button>
+                      )}
                     </div>
                     <div className="space-y-1 ml-4">
                       {contact.title && (

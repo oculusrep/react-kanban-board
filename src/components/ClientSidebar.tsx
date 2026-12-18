@@ -18,6 +18,7 @@ import Toast from './Toast';
 import ConfirmDialog from './ConfirmDialog';
 import PropertyDetailsSlideOut from './PropertyDetailsSlideOut';
 import OpenTasksPanel from './tasks/OpenTasksPanel';
+import { useEditableContacts } from '../hooks/useEditableContacts';
 
 type Contact = Database['public']['Tables']['contact']['Row'];
 type Note = Database['public']['Tables']['note']['Row'];
@@ -126,15 +127,17 @@ const ContactItem: React.FC<ContactItemProps> = ({
                 <span className="w-2 h-2 bg-blue-400 rounded-full"></span>
                 <span className="font-medium text-blue-900">Contact Details</span>
               </div>
+              {onEdit && (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  onEdit?.(contact.id);
+                  onEdit(contact.id);
                 }}
                 className="text-blue-600 hover:text-blue-800 font-medium"
               >
                 Edit
               </button>
+              )}
             </div>
             <div className="space-y-1 ml-4">
               {contact.title && (
@@ -252,6 +255,7 @@ const ClientSidebar: React.FC<ClientSidebarProps> = ({
     setPrimaryContact,
     updateRelationRole
   } = useClientContacts(clientId);
+  const canEditContact = useEditableContacts(contactRelations.map(r => r.contact?.id));
 
   const [client, setClient] = useState<Client | null>(null);
   const [childAccounts, setChildAccounts] = useState<Client[]>([]);
@@ -601,11 +605,11 @@ const ClientSidebar: React.FC<ClientSidebarProps> = ({
                           relationId={relation.id}
                           isExpanded={expandedContacts[contact.id]}
                           onToggle={() => toggleContact(contact.id)}
-                          onEdit={(contactId) => {
+                          onEdit={canEditContact(contact.id) ? (contactId) => {
                             setEditingContactId(contactId);
                             setShowContactModal(true);
                             onContactModalChange?.(true);
-                          }}
+                          } : undefined}
                           onClick={onContactClick}
                           onRemove={handleRemoveContact}
                         />

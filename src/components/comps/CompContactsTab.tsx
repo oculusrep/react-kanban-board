@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import ContactFormModal from '../ContactFormModal';
+import { useEditableContacts } from '../../hooks/useEditableContacts';
 
 // Contacts on one comp (listing broker, owner, tenant rep …) via comp_property_contact.
 // Takes a comp id, so it mounts in the comp slideout on the map or the listings page
@@ -47,6 +48,7 @@ interface CompContactsTabProps {
 
 export function CompContactsTab({ compId, onCountChange }: CompContactsTabProps) {
   const [links, setLinks] = useState<LinkRow[]>([]);
+  const canEditContact = useEditableContacts(links.map(l => l.contact?.id));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -122,10 +124,14 @@ export function CompContactsTab({ compId, onCountChange }: CompContactsTabProps)
           {links.map((l) => l.contact && (
             <li key={l.id} className="p-3 flex items-start gap-3">
               <div className="flex-1 min-w-0">
-                <button className="font-medium text-[#002147] hover:underline text-left"
-                  onClick={() => setFormOpen({ contactId: l.contact!.id })}>
-                  {nameOf(l.contact)}
-                </button>
+                {canEditContact(l.contact.id) ? (
+                  <button className="font-medium text-[#002147] hover:underline text-left"
+                    onClick={() => setFormOpen({ contactId: l.contact!.id })}>
+                    {nameOf(l.contact)}
+                  </button>
+                ) : (
+                  <span className="font-medium text-[#002147]">{nameOf(l.contact)}</span>
+                )}
                 {(l.contact.title || l.contact.company) && (
                   <div className="text-xs text-gray-600">{[l.contact.title, l.contact.company].filter(Boolean).join(', ')}</div>
                 )}

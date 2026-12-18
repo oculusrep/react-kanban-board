@@ -11,6 +11,7 @@ import FileManagerModule from '../sidebar/FileManagerModule';
 import SiteSubmitItem from '../sidebar/SiteSubmitItem';
 import PropertyDetailsSlideOut from '../PropertyDetailsSlideOut';
 import OpenTasksPanel from '../tasks/OpenTasksPanel';
+import { useEditableContacts } from '../../hooks/useEditableContacts';
 
 type Contact = Database['public']['Tables']['contact']['Row'];
 type Deal = Database['public']['Tables']['deal']['Row'];
@@ -108,16 +109,18 @@ const ContactItem: React.FC<ContactItemProps> = ({ contact, isExpanded = false, 
                 <span className="w-2 h-2 bg-blue-400 rounded-full"></span>
                 <span className="font-medium text-blue-900">Contact Details</span>
               </div>
+              {onEdit && (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  onEdit?.(contact.id);
+                  onEdit(contact.id);
                 }}
                 className="text-blue-600 hover:text-blue-800 font-medium"
                 title="Edit contact"
               >
                 Edit
               </button>
+              )}
             </div>
             <div className="space-y-1 ml-4">
               {contact.title && (
@@ -187,6 +190,7 @@ const PropertySidebar: React.FC<PropertySidebarProps> = ({
   onContactModalChange
 }) => {
   const [contacts, setContacts] = useState<PropertyContactWithDetails[]>([]);
+  const canEditContact = useEditableContacts(contacts.map(c => c.id));
   const [deals, setDeals] = useState<Deal[]>([]);
   const { canSeeAnySiteSubmits } = useBrokerLiteAccess();
   const [siteSubmits, setSiteSubmits] = useState<SiteSubmit[]>([]);
@@ -501,11 +505,11 @@ const PropertySidebar: React.FC<PropertySidebarProps> = ({
                   contact={contact}
                   isExpanded={expandedContacts[contact.id]}
                   onToggle={() => toggleContact(contact.id)}
-                  onEdit={(contactId) => {
+                  onEdit={canEditContact(contact.id) ? (contactId) => {
                     setEditingContactId(contactId);
                     setShowContactModal(true);
                     onContactModalChange?.(true);
-                  }}
+                  } : undefined}
                   onRemove={handleRemoveContact}
                 />
               ))}

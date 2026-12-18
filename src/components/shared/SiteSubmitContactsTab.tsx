@@ -12,6 +12,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useEditableContacts } from '../../hooks/useEditableContacts';
 import { supabase } from '../../lib/supabaseClient';
 import { prepareInsert } from '../../lib/supabaseHelpers';
 import AddContactsModal from '../property/AddContactsModal';
@@ -169,6 +170,7 @@ export default function SiteSubmitContactsTab({
 }: SiteSubmitContactsTabProps) {
   const [propertyContacts, setPropertyContacts] = useState<Contact[]>([]);
   const [dealContacts, setDealContacts] = useState<Contact[]>([]);
+  const canEditContact = useEditableContacts([...propertyContacts, ...dealContacts].map(c => c.id));
   const [loading, setLoading] = useState(false);
   const [showAddDealModal, setShowAddDealModal] = useState(false);
   const [showAddPropertyModal, setShowAddPropertyModal] = useState(false);
@@ -377,7 +379,7 @@ export default function SiteSubmitContactsTab({
                       )
                     }
                     onRemove={isEditable ? () => handleRemoveDealContact(contact.id) : undefined}
-                    onEdit={isEditable ? () => handleEditContact(contact.id) : undefined}
+                    onEdit={isEditable && canEditContact(contact.id) ? () => handleEditContact(contact.id) : undefined}
                     accentColor="green"
                     extraHeader={
                       isOnProperty ? (
@@ -461,9 +463,9 @@ export default function SiteSubmitContactsTab({
                       )
                     }
                     onRemove={propertyEditable ? () => handleRemovePropertyContact(contact.id) : undefined}
-                    onEdit={propertyEditable ? () => handleEditContact(contact.id) : undefined}
+                    onEdit={propertyEditable && canEditContact(contact.id) ? () => handleEditContact(contact.id) : undefined}
                     accentColor="blue"
-                    showEditInExpanded={propertyEditable}
+                    showEditInExpanded={propertyEditable && canEditContact(contact.id)}
                   />
                 ))}
               </div>
