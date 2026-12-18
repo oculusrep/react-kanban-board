@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCanViewNotes } from '../../hooks/useCanViewNotes';
 import { supabase } from '../../lib/supabaseClient';
 import { useDropboxFiles } from '../../hooks/useDropboxFiles';
 import DropboxService from '../../services/dropboxService';
@@ -33,6 +34,7 @@ interface PortalChatTabProps {
 
 export default function PortalChatTab({ siteSubmitId, showInternalComments, propertyId, dealId, compPropertyId }: PortalChatTabProps) {
   const { user, userRole } = useAuth();
+  const canViewNotes = useCanViewNotes();
 
   // Chat is normally keyed to a site submit. Deals with NO site submit (e.g. Broker of Record deals)
   // key the same thread off the deal; comp database records key off comp_property. Same table/UI.
@@ -731,7 +733,7 @@ export default function PortalChatTab({ siteSubmitId, showInternalComments, prop
       >
         {/* Always-visible cross-post button (works on touch devices too) */}
         {/* OVIS users only: property_note writes are refused for portal logins */}
-        {userRole && propertyId && !comment.activity_type && !isEditing && !isDeleting && (
+        {userRole && canViewNotes && propertyId && !comment.activity_type && !isEditing && !isDeleting && (
           <div className="absolute right-2 top-1 z-10">
             {crossPostSuccess === comment.id ? (
               <span className="px-1.5 py-0.5 text-green-600 bg-white border border-green-200 rounded shadow-sm inline-flex">

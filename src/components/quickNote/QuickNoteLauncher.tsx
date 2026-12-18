@@ -3,6 +3,7 @@ import { matchPath, useLocation } from 'react-router-dom';
 import { DragDropContext, Draggable, Droppable, DropResult } from '@hello-pangea/dnd';
 import { supabase } from '../../lib/supabaseClient';
 import { QuickNote, useQuickNotes } from './useQuickNotes';
+import { useCanViewNotes } from '../../hooks/useCanViewNotes';
 import { FAB_EDGE, FAB_SIZE, FabPos, useDraggableFab } from '../../hooks/useDraggableFab';
 
 // Personal quick-capture list: a floating button (bottom right by default, on
@@ -266,7 +267,7 @@ function readCollapsed(): boolean {
   }
 }
 
-export const QuickNoteLauncher: React.FC = () => {
+const QuickNoteLauncherInner: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -583,4 +584,10 @@ export const QuickNoteLauncher: React.FC = () => {
       )}
     </>
   );
+};
+
+/** Quick notes are notes: hidden without can_view_notes (the table refuses them too). */
+export const QuickNoteLauncher: React.FC = () => {
+  const canViewNotes = useCanViewNotes();
+  return canViewNotes ? <QuickNoteLauncherInner /> : null;
 };

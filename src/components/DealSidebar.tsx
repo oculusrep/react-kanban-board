@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useCanViewNotes } from '../hooks/useCanViewNotes';
 import { supabase } from '../lib/supabaseClient';
 import { Database } from '../../database-schema';
 import { prepareInsert, prepareUpdate } from '../lib/supabaseHelpers';
@@ -729,6 +730,7 @@ const DealSidebar: React.FC<DealSidebarProps> = ({
   onMinimize,
   onContactClick
 }) => {
+  const canViewNotes = useCanViewNotes();
   const [notes, setNotes] = useState<Note[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1153,7 +1155,8 @@ const DealSidebar: React.FC<DealSidebarProps> = ({
                 onToggle={() => toggleSidebarModule('files')}
               />
 
-              {/* Notes Module */}
+              {/* Notes Module (can_view_notes; off for broker_lite) */}
+              {canViewNotes && (
               <SidebarModule
                 title="Notes"
                 count={notes.length}
@@ -1175,6 +1178,7 @@ const DealSidebar: React.FC<DealSidebarProps> = ({
                   ))}
                 </div>
               </SidebarModule>
+              )}
 
               {/* Document Handoffs Module */}
               <div className="mt-3">

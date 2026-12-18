@@ -187,7 +187,10 @@ export default function Navbar() {
   const canViewCoachDashboard = ['admin', 'va', 'broker_full', 'coach'].includes(userRole ?? '');
   const canViewRobReport2025 = ['admin', 'va', 'broker_full'].includes(userRole ?? '') || hasPermission('can_view_rob_report');
   // Same set as public.is_internal_user(); listing_staging RLS enforces it server-side.
-  const isInternalRole = ['admin', 'broker_full', 'broker_lite', 'va'].includes(userRole ?? '');
+  // Feature flags (role defaults + per-user overrides). broker_lite has all three off.
+  const canViewReports = userRole === 'admin' || hasPermission('can_view_reports');
+  const canViewNotes = userRole === 'admin' || hasPermission('can_view_notes');
+  const canViewNnnListings = userRole === 'admin' || hasPermission('can_view_nnn_listings');
   const { getRecentItems } = useRecentlyViewed();
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [isReportsMenuOpen, setIsReportsMenuOpen] = useState(false);
@@ -488,7 +491,7 @@ export default function Navbar() {
                     📺 Starbucks Deal Board
                   </button>
 )}
-                  {canAccess('can_view_site_submits') && (
+                  {canViewReports && canAccess('can_view_site_submits') && (
 <button
                     onClick={() => {
                       navigate('/reports/starbucks-pipeline');
@@ -508,7 +511,7 @@ export default function Navbar() {
                   >
                     📑 Deal Docs
                   </button>
-                  {canAccess('can_view_site_submits') && (
+                  {canViewReports && canAccess('can_view_site_submits') && (
 <button
                     onClick={() => {
                       navigate('/reports/starbucks-packages');
@@ -530,6 +533,7 @@ export default function Navbar() {
                     ☑️ Task Queue
                   </button>
 )}
+                  {canViewReports && (
                   <button
                     onClick={() => {
                       navigate('/reports');
@@ -539,7 +543,8 @@ export default function Navbar() {
                   >
                     📊 Reports
                   </button>
-                  {canViewRobReport2025 && (
+                  )}
+                  {canViewReports && canViewRobReport2025 && (
                   <button
                     onClick={() => {
                       navigate('/reports/rob-report-2025');
@@ -605,7 +610,7 @@ export default function Navbar() {
                       🏗️ Municipal Project Import
                     </button>
                   )}
-                  {isInternalRole && (
+                  {canViewNnnListings && (
                     <button
                       onClick={() => {
                         navigate('/listings/review');
@@ -638,7 +643,7 @@ export default function Navbar() {
                     🏋️ Coach Dashboard
                   </button>
                   )}
-                  {hasPermission('can_view_goal_dashboard') && (
+                  {canViewReports && hasPermission('can_view_goal_dashboard') && (
                     <button
                       onClick={() => {
                         navigate('/reports/goal-dashboard');
@@ -649,6 +654,7 @@ export default function Navbar() {
                       🎯 Goal Dashboard
                     </button>
                   )}
+                  {canViewNotes && (
                   <button
                     onClick={() => {
                       navigate('/notes-debug');
@@ -658,6 +664,7 @@ export default function Navbar() {
                   >
                     📝 Notes
                   </button>
+                  )}
                   {(userRole === 'admin' || hasPermission('can_access_prospecting')) && (
                     <button
                       onClick={() => {
@@ -926,7 +933,7 @@ export default function Navbar() {
                   📺 Starbucks Deal Board
                 </button>
 )}
-                {canAccess('can_view_site_submits') && (
+                {canViewReports && canAccess('can_view_site_submits') && (
 <button
                   onClick={() => {
                     navigate('/reports/starbucks-pipeline');
@@ -946,7 +953,7 @@ export default function Navbar() {
                 >
                   📑 Deal Docs
                 </button>
-                {canAccess('can_view_site_submits') && (
+                {canViewReports && canAccess('can_view_site_submits') && (
 <button
                   onClick={() => {
                     navigate('/reports/starbucks-packages');
@@ -1267,6 +1274,7 @@ export default function Navbar() {
             <div className="mb-6">
               <div className="text-sm font-medium text-gray-500 uppercase mb-2">Other</div>
               <div className="space-y-1">
+                {canViewReports && (
                 <button
                   onClick={() => {
                     navigate('/reports');
@@ -1276,7 +1284,8 @@ export default function Navbar() {
                 >
                   📊 Reports
                 </button>
-                {canViewRobReport2025 && (
+                )}
+                {canViewReports && canViewRobReport2025 && (
                 <button
                   onClick={() => {
                     navigate('/reports/rob-report-2025');
@@ -1331,7 +1340,7 @@ export default function Navbar() {
                     🏗️ Municipal Project Import
                   </button>
                 )}
-                {isInternalRole && (
+                {canViewNnnListings && (
                   <button
                     onClick={() => {
                       navigate('/listings/review');
@@ -1375,7 +1384,7 @@ export default function Navbar() {
                   🏋️ Coach Dashboard
                 </button>
                 )}
-                {hasPermission('can_view_goal_dashboard') && (
+                {canViewReports && hasPermission('can_view_goal_dashboard') && (
                   <button
                     onClick={() => {
                       navigate('/reports/goal-dashboard');
@@ -1386,6 +1395,7 @@ export default function Navbar() {
                     🎯 Goal Dashboard
                   </button>
                 )}
+                {canViewNotes && (
                 <button
                   onClick={() => {
                     navigate('/notes-debug');
@@ -1395,6 +1405,7 @@ export default function Navbar() {
                 >
                   📝 Notes
                 </button>
+                )}
                 {(userRole === 'admin' || hasPermission('can_access_prospecting')) && (
                   <button
                     onClick={() => {

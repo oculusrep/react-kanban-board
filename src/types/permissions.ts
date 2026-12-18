@@ -49,6 +49,8 @@ export interface RolePermissions {
 
   // Reporting & Analytics
   can_view_reports?: boolean;
+  can_view_notes?: boolean;
+  can_view_nnn_listings?: boolean;
   can_export_data?: boolean;
 
   // Individual Report Permissions
@@ -371,7 +373,21 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   {
     key: 'can_view_reports',
     label: 'View Reports',
-    description: 'Access reports and analytics pages',
+    description: 'Reports menu, every /reports page, and report-only data (assignments, goals, Starbucks pipeline rows). Enforced in the database.',
+    category: 'reporting',
+    defaultValue: true,
+  },
+  {
+    key: 'can_view_notes',
+    label: 'Notes',
+    description: 'Read and write notes (deal, property, contact and client notes, quick notes). Enforced in the database. Deal chat is separate.',
+    category: 'reporting',
+    defaultValue: true,
+  },
+  {
+    key: 'can_view_nnn_listings',
+    label: 'NNN Listings',
+    description: 'NNN listing intake and review (offerings, listing events and sources). Enforced in the database and the OVIS MCP listing tools.',
     category: 'reporting',
     defaultValue: true,
   },

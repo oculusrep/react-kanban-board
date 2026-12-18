@@ -9,6 +9,7 @@
 // State (deal, active tab, save/delete flows) is owned by DealWorkspace; this
 // component is layout only. See docs/DEAL_UI_CONSOLIDATION_PROPOSAL.md.
 import { ReactNode, useEffect, useState } from 'react';
+import { useCanViewNotes } from '../../hooks/useCanViewNotes';
 import DealHeaderBar from '../DealHeaderBar';
 import DealDetailsForm from '../DealDetailsForm';
 import DealSynopsis from '../DealSynopsis';
@@ -139,6 +140,7 @@ export default function DealWorkspaceNewLayout({
   overlays,
   dialogs,
 }: Props) {
+  const canViewNotes = useCanViewNotes();
   const legacy = LEGACY_TABS[activeTab];
   const mainTab: MainTab = legacy?.main ?? (MAIN_TABS.some(t => t.id === activeTab) ? (activeTab as MainTab) : 'overview');
 
@@ -169,7 +171,8 @@ export default function DealWorkspaceNewLayout({
   );
 
   const subTabBar = (tab: MainTab) => {
-    const subs = SUB_TABS[tab];
+    // Notes is a permission (can_view_notes); broker_lite uses the deal chat instead.
+    const subs = SUB_TABS[tab]?.filter(s => s.id !== 'notes' || canViewNotes);
     if (!subs) return null;
     const current = subFor(tab);
     return (
@@ -248,7 +251,7 @@ export default function DealWorkspaceNewLayout({
           <>
             {subTabBar('activity')}
             {sub === 'activity' && <ActivityTab dealId={deal.id} />}
-            {sub === 'notes' && <DealNotesTab dealId={deal.id} />}
+            {sub === 'notes' && canViewNotes && <DealNotesTab dealId={deal.id} />}
             {sub === 'tasks' && (
               <div className="space-y-6">
                 <Card title="Deal tasks">

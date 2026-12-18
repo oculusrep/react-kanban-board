@@ -28,6 +28,7 @@ import { useToast } from '../../hooks/useToast';
 import { useTrackPageView, useRecentlyViewed } from '../../hooks/useRecentlyViewed';
 import { BOR_TRANSACTION_TYPE_ID, MIKE_DEAL_TEAM_ID } from '../../lib/bor';
 import { usePermissions } from '../../hooks/usePermissions';
+import { useCanViewNotes } from '../../hooks/useCanViewNotes';
 import DealWorkspaceNewLayout, { TAB_LABELS } from './DealWorkspaceNewLayout';
 
 // Classic keys first; 'site' | 'money' | 'contacts' | 'docs' are new-screen keys
@@ -92,6 +93,7 @@ export function DealWorkspace({
   const { removeRecentItem } = useRecentlyViewed();
   const dealFormSaveRef = useRef<(() => Promise<void>) | null>(null);
   const { hasPermission, loading: permissionsLoading } = usePermissions();
+  const canViewNotes = useCanViewNotes();
   // Classic stays the default. The new screen is opt-in per user via the
   // can_use_new_deal_layout permission (User Management), and can be forced
   // either way with the layout prop (?layout=new|classic on the page).
@@ -812,6 +814,7 @@ export function DealWorkspace({
                 >
                   Files
                 </button>
+                {canViewNotes && (
                 <button
                   onClick={() => handleTabChange('notes')}
                   className={`py-2 px-1 border-b-2 font-medium text-sm ${
@@ -822,6 +825,7 @@ export function DealWorkspace({
                 >
                   Notes
                 </button>
+                )}
               </nav>
             </div>
 
@@ -961,7 +965,7 @@ export function DealWorkspace({
               </>
             )}
 
-            {activeTab === 'notes' && (
+            {activeTab === 'notes' && canViewNotes && (
               <>
                 {isNewDeal || !deal.id ? (
                   <div className="bg-yellow-50 border border-yellow-200 rounded-md p-4">

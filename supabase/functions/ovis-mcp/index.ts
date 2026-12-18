@@ -667,6 +667,33 @@ async function voiceCtx(caller: Caller): Promise<Ctx> {
   return { store, invoke: invokeFunction, scope, now: () => new Date(), access };
 }
 
+// Tools that read or write data behind a permission flag. They run with the
+// service key (RLS does not apply), so the flag is checked here, AS the OAuth
+// caller, through the same current_user_has_permission() the RLS gates use.
+// The static intake token is the owner's (OVIS_MCP_OWNER_EMAIL) and is not gated.
+const TOOL_PERMISSIONS: Record<string, string> = {
+  upsert_listing: 'can_view_nnn_listings',
+  create_va_task: 'can_view_nnn_listings',
+  list_recent_listings: 'can_view_nnn_listings',
+  listing_activity: 'can_view_nnn_listings',
+  log_deal_note: 'can_view_notes',
+};
+
+async function callerHasToolPermission(name: string, caller: Caller): Promise<boolean> {
+  const key = TOOL_PERMISSIONS[name];
+  if (!key || caller.kind !== 'user') return true;
+  const asUser = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    global: { headers: { Authorization: `Bearer ${caller.bearer}` } },
+    auth: { persistSession: false },
+  });
+  const { data, error } = await asUser.rpc('current_user_has_permission', { p_key: key });
+  if (error) {
+    console.error(`[ovis-mcp] permission check ${key} failed: ${error.message}`);
+    return false; // fail closed
+  }
+  return data === true;
+}
+
 const TOOL_IMPLS: Record<string, (args: unknown, caller: Caller) => Promise<unknown>> = {
   upsert_listing: toolUpsertListing,
   create_va_task: createVaTask,
@@ -746,6 +773,9 @@ async function handleJsonRpc(msg: JsonRpcRequest, caller: Caller) {
     if (msg.method === 'tools/call') {
       const name = msg.params?.name;
       if (!name || !(name in TOOL_IMPLS)) return err(id, E_INVALID_PARAMS, `Unknown tool: ${name}`);
+      if (!(await callerHasToolPermission(name, caller))) {
+        return ok(id, { content: [{ type: 'text', text: `You don't have access to ${name} in OVIS.` }], isError: true });
+      }
       try {
         const result = await TOOL_IMPLS[name](msg.params?.arguments ?? {}, caller);
         return ok(id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false });
