@@ -5,9 +5,8 @@
 #
 # Never fails the session: every step reports and carries on, and the script always
 # exits 0. Setup scripts run BEFORE environment variables load, so the variable check
-# below is informational only. Network secrets (the injected Supabase API credential)
-# are attached only to commands prefixed with `with-network-secrets`, when the session
-# has it. See CLAUDE.md, "Cloud sessions".
+# below is informational only. It does not test the Supabase Management API: sessions
+# do that themselves (see CLAUDE.md, "Cloud sessions"), which keeps this script cacheable.
 
 # Repo root: works both as a file in scripts/ and pasted into a setup box.
 cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || true
@@ -63,21 +62,6 @@ echo "== environment variables (informational: setup runs before they load)"
 for v in DATABASE_URL SUPABASE_URL VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY; do
   if [ -n "${!v:-}" ]; then echo "  set:     $v"; else echo "  not set: $v"; fi
 done
-
-echo "== Supabase Management API (report only)"
-# The token is injected as an API credential through with-network-secrets, not as
-# SUPABASE_ACCESS_TOKEN. Use the variable only if it happens to be set.
-auth=()
-if [ -n "${SUPABASE_ACCESS_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN"); fi
-url=https://api.supabase.com/v1/projects/rqbvcvwbziilnycqtmnc
-if command -v with-network-secrets >/dev/null 2>&1; then
-  code=$(with-network-secrets curl -s -o /dev/null -w '%{http_code}' --max-time 20 ${auth[@]+"${auth[@]}"} "$url" 2>/dev/null) || true
-  via="with-network-secrets"
-else
-  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 ${auth[@]+"${auth[@]}"} "$url" 2>/dev/null) || true
-  via="plain curl (with-network-secrets not available)"
-fi
-echo "  HTTP ${code:-none} via $via (200 = credential works; 401/403 = none; may only work later in the session)"
 
 echo "done"
 exit 0
