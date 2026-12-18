@@ -8,6 +8,17 @@
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
+import { authorizeCaller } from '../_shared/caller-auth.ts';
+
+// Same roles that may write contacts under RLS (contact ALL policy). This runs
+// with the service-role key, so the check has to happen here.
+const CONTACT_WRITE_ROLES = ['admin', 'broker_full', 'va'];
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
 
 interface DeleteRequest {
   contactId: string;
@@ -22,6 +33,15 @@ serve(async (req: Request) => {
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
         'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
       },
+    });
+  }
+
+  const caller = await authorizeCaller(req, { allowService: false, allowInternalUser: true }, corsHeaders);
+  if (caller instanceof Response) return caller;
+  if (caller.kind !== 'internal_user' || !CONTACT_WRITE_ROLES.includes(caller.ovisRole ?? '')) {
+    return new Response(JSON.stringify({ error: 'forbidden' }), {
+      status: 403,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 

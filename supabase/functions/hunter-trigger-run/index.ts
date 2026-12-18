@@ -12,6 +12,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
+import { authorizeCaller, isAdminCaller, userClient } from '../_shared/caller-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -27,6 +28,22 @@ serve(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
+  }
+
+  // Runs with the service-role key and can start a paid run: admins and
+  // holders of can_access_hunter_ai only (the flag the Hunter page is gated on).
+  const caller = await authorizeCaller(req, { allowService: false, allowInternalUser: true }, corsHeaders);
+  if (caller instanceof Response) return caller;
+  if (!isAdminCaller(caller)) {
+    const { data: allowed, error: permErr } = caller.kind === 'internal_user'
+      ? await userClient(caller).rpc('current_user_has_permission', { p_key: 'can_access_hunter_ai' })
+      : { data: false, error: null };
+    if (permErr || allowed !== true) {
+      return new Response(JSON.stringify({ error: 'forbidden' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
   }
 
   try {
