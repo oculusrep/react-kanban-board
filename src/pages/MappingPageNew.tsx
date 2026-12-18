@@ -88,7 +88,7 @@ import { supportsRightClick, isTouchDevice } from '../utils/deviceDetection';
 import { supabase } from '../lib/supabaseClient';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
-import DeleteConfirmationModal from '../components/DeleteConfirmationModal';
+import SiteSubmitDeleteDialog, { deleteSiteSubmits } from '../components/shared/SiteSubmitDeleteDialog';
 import { useAuth } from '../contexts/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 
@@ -2210,12 +2210,9 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
       const siteSubmitId = siteSubmitToDelete.id;
       console.log('🗑️ Deleting site submit:', siteSubmitId);
 
-      const { error } = await supabase
-        .from('site_submit')
-        .delete()
-        .eq('id', siteSubmitId);
+      const { error } = await deleteSiteSubmits([siteSubmitId]);
 
-      if (error) throw error;
+      if (error) throw new Error(error);
 
       console.log('✅ Site submit deleted successfully from database');
 
@@ -5009,17 +5006,15 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
         onConfirm={confirmDeleteProperty}
       />
 
-      {/* Delete Site Submit Confirmation Modal */}
-      <DeleteConfirmationModal
-        isOpen={deleteModalOpen}
-        onClose={() => {
+      {/* Delete Site Submit Confirmation (checks the delete rule first) */}
+      <SiteSubmitDeleteDialog
+        siteSubmitId={deleteModalOpen ? siteSubmitToDelete?.id ?? null : null}
+        siteSubmitName={siteSubmitToDelete?.name}
+        onCancel={() => {
           setDeleteModalOpen(false);
           setSiteSubmitToDelete(null);
         }}
         onConfirm={confirmDeleteSiteSubmit}
-        title="Delete Site Submit"
-        itemName={siteSubmitToDelete?.name || 'this site submit'}
-        message="This action cannot be undone."
       />
 
       {/* Save Shape Modal - After quick draw */}
