@@ -1,7 +1,22 @@
 # User Management permissions redesign — plan (not built)
 
-Status: **plan only, awaiting approval.** Written 2026-12-18 from the live database (policies and
+Status: **decisions recorded 2026-12-18 (section 0); awaiting approval to build.** Written 2026-12-18 from the live database (policies and
 functions read via the management API) plus a grep of `src/` and `supabase/functions/`.
+
+## 0. Decisions (2026-12-18)
+
+| # | Decision | Effect on the design below |
+|---|---|---|
+| 1 | Admin keeps automatic full access, no checkboxes | `current_user_has_permission()` returns true for `admin`; the editor shows "Full access" for admins instead of the form |
+| 2 | "My teams" uses explicit membership | `deal_team_user` (branch `claude/deal-team-membership`, migration `20261218130123`) replaces first-name label matching |
+| 3 | 13 report checkboxes collapse to 3 groups | Pipeline · Financial · Admin (mapping in section 2). Financial figures are protected by the Commission permissions in RLS, not by the report group |
+| 4 | Remove the ~40 dead flags; no per-object create/edit/delete | Create/edit follow role + data scope. Property edit and Delete override dropdowns are the only per-object controls |
+| 5 | Remove "View All Deals" from `broker_full` | Database behaviour (own teams only) is correct; the flag goes with the other dead flags |
+| 6 | Preview panel shows view counts only | No editable-row testing |
+| 7 | "New deal layout" becomes a personal preference | Moves to a user preference, set by the user, out of the permissions editor |
+
+Prerequisite shipped separately: portal-login write lockdown and edge-function caller checks
+(branch `claude/security-fixes-portal-writes`, migration `20261218125643`).
 
 ## 1. What exists today
 
@@ -52,9 +67,9 @@ default greyed; an override shows in Steel Blue with a "reset to role" link.
 
 | Scope | Values | Replaces | DB enforcement |
 |---|---|---|---|
-| Deal visibility | All · My teams + my splits · None | `can_view_all_deals`, hard-coded admin/va in `deal_scope_unrestricted()` | `deal_scope_unrestricted()` / `visible_deal_ids()` read the scope instead of the role. Covers all 27 deal-scoped tables + 18 `authorizeCaller` functions at once |
+| Deal visibility | All · My teams (explicit `deal_team_user` membership) + my splits · None | `can_view_all_deals`, hard-coded admin/va in `deal_scope_unrestricted()` | `deal_scope_unrestricted()` / `visible_deal_ids()` read the scope instead of the role. Covers all 27 deal-scoped tables + 18 `authorizeCaller` functions at once |
 | Property edit | All · In my scope · None | `can_edit_properties`, broker_lite role rule | `property` UPDATE policy: `scope='all' OR (scope='in_scope' AND property_broker_lite_in_scope(id))` |
-| Delete override | Any in visible scope · Own records only · None | all `can_delete_*` | One `can_delete(table,row)` helper in each DELETE policy |
+| Delete override | Any in visible scope · Own records only · None | all `can_delete_*` (no per-object delete flags) | One `can_delete(table,row)` helper in each DELETE policy |
 | Gmail access | Full inbox · Send-only · None | `can_access_gmail_integration`, `connectModeForRole` | `gmail-connect` / `gmail-callback` read the scope; `gmail_connection` INSERT checks it is not None |
 
 ### Feature checkboxes by function
@@ -64,22 +79,33 @@ Every box below ends up enforced in DB or edge. **Bold** = UI-only today, needs 
 | Group | Checkboxes | New enforcement needed |
 |---|---|---|
 | Map | Starbucks layer · 7-Eleven layer · Municipal layer · **Traffic counts (view)** · **Traffic live fetch** · **Base layers (properties, restaurants, demographics, merchants, comps)** · **Manage custom layers** · **Verify restaurant pins** · Edit Starbucks target areas | RLS on traffic segment tables; `streetlight` fn checks flag; layer tables gated by flag; `map_layer*` writes and `restaurant_location` UPDATE gated |
-| Site Submits | **See all (vs mine)** · Create · Edit · Site Story view · Site Story run · **Market research view** · Market research run · Market research approve | `restricted_visible_site_submit_ids()` reads flag; `research_thread*` SELECT gated by view flag |
-| Deals | Create · Edit · **Master Pipeline** · **Tasks** · **Tours** · **Assignments** | Deal INSERT/UPDATE read flags instead of role lists; page flags become RLS on `task`, `tour*`, `assignment` |
+| Site Submits | **See all (vs mine)** · Site Story view · Site Story run · **Market research view** · Market research run · Market research approve | `restricted_visible_site_submit_ids()` reads flag; `research_thread*` SELECT gated by view flag |
+| Deals | **Master Pipeline** · **Tasks** · **Tours** · **Assignments** | Page flags become RLS on `task`, `tour*`, `assignment`. Create/edit stay role + deal scope (decision 4) |
 | Commission / Invoicing | **View commission & payments** · **Edit commission & payments** · **Payments dashboard** · QuickBooks · Finance Hub / CFO / Budget · Arty draw · **Mike-is-owed / referral-fee reports** | `payment`, `payment_split`, `commission_split` policies add the view/edit flags; QB and CFO edge fns switch from `ovis_role==='admin'` to the flag |
 | Email | (Gmail scope above) · **Client portal** · **Portal settings** | Portal settings tables and `send-portal-*` gated |
 | Intel / Research | Municipal import · **Hunter AI** · **Prospecting** · **Site analysis** | `hunter_*` RLS + `hunter-trigger-run` caller check; `prospecting_*` RLS; site analysis RPC checks flag |
-| Reports | One box per report (current 13) | Each report reads through a `SECURITY DEFINER` RPC or view that checks its flag — or the box is dropped (see Q3) |
+| Reports | **Pipeline** · **Financial** · **Admin** (3 boxes, mapping below) | Each group's reports read through a view or RPC that checks the group flag. Financial reports also need Commission view, enforced on `payment`, `payment_split`, `commission_split` |
 | Admin | **User management** · Dropbox sync admin · Traffic quota admin | `role`/`user` write policies and `admin-create-user`, `admin_update_user` read the flag instead of role name |
 
-**Removed:** the 9 tab flags, `view_reports`, `export_data`, `view_users`, `manage_system_settings`,
-`view_audit_logs` (dead, no data behind them). `can_use_new_deal_layout` moves to a user preference —
-it is a UI choice, not access.
+**Report groups:**
+
+| Group | Reports |
+|---|---|
+| Pipeline | Deal Compare, Deal vs Salesforce, Deal Velocity (+ historical), Site Submit Dashboard, Assignments, Prospecting Scorecard, Goal Dashboard, Rob Report |
+| Financial | Deal Reconciliation, Payment Reconciliation, Mike Is Owed, Unpaid Referral Fees, Arty's Draw |
+| Admin | Property Data Quality, Dropbox Sync Admin |
+
+**Removed:** every per-object `can_create_*` / `can_edit_*` / `can_delete_*` flag, `can_view_all_deals`,
+`view_financials` / `edit_financials` (replaced by the Commission checkboxes), the QuickBooks/Budget/CFO
+flags that nothing reads (Finance Hub box covers them), the 15 per-report flags (replaced by 3 groups), the 9 tab flags, `view_reports`, `export_data`, `view_users`, `manage_system_settings`,
+`view_audit_logs`, `can_view_family_cash` (dead, no data behind them). `can_use_new_deal_layout` moves to
+a user preference (decision 7).
 
 ### Enforcement pattern (all of the above)
 
 - Every policy and edge function reads `current_user_has_permission(key)` (or a scope helper built
   on it). No new role-name lists. Admin = a role whose defaults are all on, not a bypass.
+- Admin short-circuits to true inside the resolver (decision 1), so no policy needs its own admin clause.
 - UI reads the resolved set from a new `my_permissions()` RPC that calls the same function, so the
   UI cannot show something the DB refuses, or the reverse.
 - A CI check fails if a key in `permissions.ts` is not referenced in any migration or edge function.
@@ -95,15 +121,28 @@ their real RLS:
   Same impersonation pattern CLAUDE.md prescribes for grant verification.
 - **What-if mode:** the unsaved checkbox/dropdown edits are written to `user.permissions` inside
   the same transaction before counting, then rolled back — so the admin sees the effect before saving.
-- Areas: Deals · Site submits · Properties (visible / editable) · Contacts · Clients · Assignments ·
+- **View counts only** (decision 6): no editable-row or write testing.
+- Areas: Deals · Site submits · Properties · Contacts · Clients · Assignments ·
   Payments & splits · Emails · Tasks · Starbucks stores · Municipal projects · Custom layers.
 - Edge-only gates (QuickBooks, CFO, Hunter) show Allowed / Blocked from the same resolver.
 - Each count shows the role-default count beside it when an override changes it.
 
 ## 4. Build order (after approval)
 
-1. `my_permissions()` RPC + switch `usePermissions` to it. No behaviour change.
+0. Prerequisites: security fixes and `deal_team_user` applied and merged.
+1. `my_permissions()` RPC (admin short-circuit) + switch `usePermissions` to it. No behaviour change.
+   Move `can_use_new_deal_layout` to a user preference in the same step.
 2. Preview panel (read-only) — gives a baseline before anything moves.
 3. Scopes: deal visibility first (largest blast radius, most tables), then property edit, delete, Gmail.
 4. Feature flags group by group, each a migration with a round-trip impersonation test per role.
-5. Remove dead flags and role-name lists; add the CI check.
+5. Remove dead flags (incl. `can_view_all_deals` on `broker_full`), collapse reports to 3 groups,
+   remove role-name lists; add the CI check.
+
+## 5. Open questions (new)
+
+1. Rob Report shows a commission summary and is used by the coach. Under decision 3 its figures need
+   Commission view, which the coach role does not have. Give coach Commission view, or show the coach
+   the report without commission figures?
+2. Deal-team membership has no admin UI yet (SQL only). Add a members picker to the deal-team
+   settings as part of this build, or leave it in SQL?
+
