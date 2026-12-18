@@ -66,6 +66,7 @@ const SiteSubmitContextMenu: React.FC<SiteSubmitContextMenuProps> = ({
       {/* Backdrop to close menu */}
       <div
         className="fixed inset-0 z-[30]"
+        onContextMenu={(e) => { e.preventDefault(); onClose(); }}
         onClick={onClose}
       />
 

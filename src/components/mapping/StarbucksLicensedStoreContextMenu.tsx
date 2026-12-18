@@ -31,7 +31,8 @@ const StarbucksLicensedStoreContextMenu: React.FC<StarbucksLicensedStoreContextM
 
   return (
     <>
-      <div className="fixed inset-0 z-[30]" onClick={onClose} />
+      <div className="fixed inset-0 z-[30]"
+        onContextMenu={(e) => { e.preventDefault(); onClose(); }} onClick={onClose} />
 
       <div
         className="fixed z-[40] bg-white rounded-lg shadow-xl border border-gray-200 py-2 min-w-[220px]"

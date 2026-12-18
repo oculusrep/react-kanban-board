@@ -57,6 +57,7 @@ const MapContextMenu: React.FC<MapContextMenuProps> = ({
       {/* Backdrop to close menu */}
       <div
         className="fixed inset-0 z-[30]"
+        onContextMenu={(e) => { e.preventDefault(); closeFromBackdrop(); }}
         onClick={closeFromBackdrop}
       />
 
