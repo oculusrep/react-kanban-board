@@ -33,7 +33,7 @@ Functions that must accept calls without a Supabase JWT (OAuth callbacks, webhoo
 
 ## Cloud sessions
 
-Run `scripts/cloud-setup.sh` first: it installs npm dependencies, the Supabase CLI and, where possible, `psql`, then lists which environment variables are set (names only).
+Run `scripts/cloud-setup.sh` first: it installs npm dependencies, the Supabase CLI and, where possible, `psql`, then lists which environment variables are set (names only). It always exits 0 and does not test the Supabase API.
 
 Environment variables (names only; values come from the session's environment, never from the repo):
 
@@ -44,7 +44,7 @@ Environment variables (names only; values come from the session's environment, n
 | Node scripts that call Supabase as service | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
 | GitHub | `gh` / git auth, provided by the session |
 
-**The Supabase token is injected automatically as an API credential, not as the `SUPABASE_ACCESS_TOKEN` variable.** Calls to `https://api.supabase.com` from a cloud session are authenticated for you (Management API queries worked this way, tested 2026-12-18), so the variable is normally unset. The credential is attached only to commands prefixed with `with-network-secrets` (check `command -v with-network-secrets` first; some sessions lack it), so prefix Management API calls with it. Setup scripts run before environment variables load, so `scripts/cloud-setup.sh` only reports. **Try the call before concluding the token is missing**: an unset `SUPABASE_ACCESS_TOKEN` is not a failure; a 401/403 from the API is. Don't send an `Authorization` header built from an empty variable; it can replace the injected credential (the commands below only add it when the variable is set).
+**The Supabase token is injected automatically as an API credential, not as the `SUPABASE_ACCESS_TOKEN` variable.** Calls to `https://api.supabase.com` from a cloud session are authenticated for you (Management API queries worked this way, tested 2026-12-18), so the variable is normally unset. The credential is attached only to commands prefixed with `with-network-secrets` (check `command -v with-network-secrets` first; some sessions lack it), so prefix Management API calls with it. Setup scripts run before environment variables load, and a setup script that contains `with-network-secrets` re-runs every session without caching, so `scripts/cloud-setup.sh` does not test the API; test it in the session (the first call below). **Try the call before concluding the token is missing**: an unset `SUPABASE_ACCESS_TOKEN` is not a failure; a 401/403 from the API is. Don't send an `Authorization` header built from an empty variable; it can replace the injected credential (the commands below only add it when the variable is set).
 
 **Known gap, test before relying on it:** the Supabase CLI (`supabase functions deploy --use-api`, `supabase functions list`) reads its token from `SUPABASE_ACCESS_TOKEN` or a saved `supabase login`, and may not pick up the injected credential. In the first cloud session that deploys a function, check whether the CLI works without the variable, and record the result here. If it doesn't, the deploy needs a token supplied for that session, or the function is deployed from Mike's machine.
 
