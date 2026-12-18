@@ -105,7 +105,7 @@ REF=rqbvcvwbziilnycqtmnc
 q() {  # run SQL text; prints the result of the last statement
   local auth=(); [ -n "${SUPABASE_ACCESS_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN")
   jq -Rs '{query: .}' | curl -sS --fail-with-body -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
-    "${auth[@]}" -H 'Content-Type: application/json' --data-binary @-
+    ${auth[@]+"${auth[@]}"} -H 'Content-Type: application/json' --data-binary @-
 }
 # first: confirm the API answers (a 401/403 here, not an unset variable, means no credential)
 echo 'select 1 as ok;' | q
