@@ -9,11 +9,42 @@
 2. Commit all pending changes on the current working branch.
 3. Push that branch to GitHub (`git push -u origin <branch>`).
 4. Merge the branch into `main` (`git fetch origin main && git checkout -B main origin/main && git merge --no-edit <branch>`), push `main` (this triggers the Vercel production deploy), then check the working branch back out.
-5. Report the `main` commit hash. If edge functions changed, say so — they deploy separately (`supabase functions deploy`).
+5. Report the `main` commit hash. If edge functions changed, say so — they deploy separately (see "Edge functions" below).
 
 Notes:
 - The Vercel build runs `vite build` (no `tsc` typecheck), so type errors don't block deploys but will still ship broken code — typecheck locally before pushing.
 - A manual `vercel --prod` is also possible from a clean checkout if you need to redeploy a specific commit without pushing again.
+
+## Git sync: start from main, push everything, leave nothing behind
+
+- **Start every session from the latest `main`:** `git fetch --prune origin`, then branch (or a worktree) from `origin/main`. Never build on a stale local `main` or on another session's branch.
+- **Push every commit** as soon as it is made (`git push -u origin <branch>`). A commit that exists only on this machine or in this container is lost when the session ends.
+- **At session end nothing is unpushed or uncommitted:** no uncommitted changes, no stashes, no local commits missing from `origin`. Run the "Is it safe to archive?" checks below and report them.
+
+## Edge functions
+
+Deploy with the Management API bundler, which needs no Docker and works in cloud sessions:
+
+```bash
+supabase functions deploy <function> --project-ref rqbvcvwbziilnycqtmnc --use-api
+```
+
+Functions that must accept calls without a Supabase JWT (OAuth callbacks, webhooks, `ovis-mcp`) are pinned with `verify_jwt = false` in `supabase/config.toml`; deploy from the repo root so the pin applies. After deploying, confirm the new version with `supabase functions list --project-ref rqbvcvwbziilnycqtmnc`.
+
+## Cloud sessions
+
+Run `scripts/cloud-setup.sh` first: it installs npm dependencies, the Supabase CLI and, where possible, `psql`, then lists which environment variables are set (names only).
+
+Environment variables (names only; values come from the session's environment, never from the repo):
+
+| Needed for | Variables |
+|---|---|
+| Migrations and SQL checks | `DATABASE_URL` (psql path), `SUPABASE_ACCESS_TOKEN` (Management API path; also used by `supabase functions deploy` when there is no saved CLI login) |
+| Frontend build and dev server | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_GOOGLE_MAPS_API_KEY`, `VITE_GOOGLE_MAP_ID`, `VITE_GOOGLE_MAP_ID_NO_POI`, `VITE_GOOGLE_GEOCODING_API_KEY`, `VITE_BRANDFETCH_CLIENT_ID` |
+| Node scripts that call Supabase as service | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+| GitHub | `gh` / git auth, provided by the session |
+
+Edge function secrets (`ANTHROPIC_API_KEY`, `RESEND_API_KEY`, the Google, QuickBooks, Dropbox and ZoomInfo keys, and so on) live in Supabase project secrets and are not needed in the session.
 
 ## "Is it safe to archive?"
 
@@ -38,31 +69,53 @@ OVIS keeps a project roadmap in `public.roadmap_item`, exposed through the OVIS 
 
 ## Database Migrations
 
-**`supabase db push` does not work in this repo. Use the psql fallback, and always record the migration explicitly.**
+**`supabase db push` does not work in this repo. Apply with psql (or the Management API when psql can't reach the database), and always record the migration in the same transaction.**
 
 The migration history has drifted (40 remote-only versions). Full diagnosis, options, and the reconciliation plan: [docs/SUPABASE_MIGRATION_DRIFT.md](docs/SUPABASE_MIGRATION_DRIFT.md).
 
 **Never apply a migration to production without Mike's go-ahead.** Write the file, show it to him, and wait for him to say "apply". Rolled-back round-trip tests are fine beforehand.
 
-Single application path — file first, psql apply, explicit record:
+Every migration follows the same steps, whichever way it reaches the database:
 
-1. Write the change as a file in `supabase/migrations/` with a `date +%Y%m%d%H%M%S` version. No exceptions, including one-line fixes.
-2. Apply it:
-   ```bash
-   set -a && . ./.env && set +a
-   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction \
-     -f supabase/migrations/<version>_<name>.sql
-   ```
-   `--single-transaction` matters — without it a mid-file failure leaves the schema half-migrated.
-3. Record it in the same session:
-   ```bash
-   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c \
-     "INSERT INTO supabase_migrations.schema_migrations (version, name)
-      VALUES ('<version>','<name>') ON CONFLICT (version) DO NOTHING;"
-   ```
-   Skipping this step is how part of the current drift was created.
-4. **Never use the MCP `apply_migration` tool or the Supabase dashboard SQL editor for schema changes.** Both stamp their own version number and are the source of most of the drift. Use them for read-only queries only.
-5. Branch worktrees follow the same rule and note in the PR which migrations they applied to the shared production database — one prod DB is shared across all worktrees, so any branch that migrates puts `main` out of sync until it merges.
+1. **File first.** Write the change as a file in `supabase/migrations/` with a `date -u +%Y%m%d%H%M%S` version. No exceptions, including one-line fixes. The file must not contain its own `BEGIN;`/`COMMIT;` (see below).
+2. **Rollback test first.** Run it inside a transaction that is rolled back, with impersonation checks and **before/after counts** of what it touches (rows, policies, grants, per-user visible counts). Show Mike the results.
+3. **Apply after Mike says "apply":** in a **single transaction**, with the `schema_migrations` record **inserted in the same step**, so a failure leaves neither a half-applied schema nor an unrecorded change.
+4. **After counts.** Re-run the counts on production and report before/after.
+
+Use **psql when the database is reachable** (`DATABASE_URL`); otherwise use the **Supabase Management API** (`SUPABASE_ACCESS_TOKEN`).
+
+**psql path:**
+```bash
+set -a && . ./.env && set +a
+V=<version>; N=<name>; F=supabase/migrations/${V}_${N}.sql
+# rollback test
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "BEGIN;" -f "$F" -f <checks>.sql -c "ROLLBACK;"
+# apply + record, one transaction
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f "$F" \
+  -c "INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('$V','$N') ON CONFLICT (version) DO NOTHING;"
+```
+
+**Management API path** (no psql, or the database port is unreachable):
+```bash
+REF=rqbvcvwbziilnycqtmnc
+q() {  # run SQL text; prints the result of the last statement
+  jq -Rs '{query: .}' | curl -sf -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
+    -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' --data-binary @-
+}
+# rollback test: no COMMIT, so the transaction is discarded when the request ends.
+# End with the SELECT you want to see; then confirm the change is NOT present.
+{ echo 'BEGIN;'; cat "$F"; cat <checks>.sql; } | q
+# apply + record, one transaction
+{ echo 'BEGIN;'; cat "$F"
+  echo "INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('$V','$N') ON CONFLICT (version) DO NOTHING;"
+  echo 'COMMIT;'; } | q
+# verify: the record exists and the change is present
+echo "SELECT version FROM supabase_migrations.schema_migrations WHERE version = '$V';" | q
+```
+
+**Never use the Supabase dashboard SQL editor, `supabase db push`, or the MCP `apply_migration` tool for schema changes.** They stamp their own version numbers and are the source of most of the drift. The dashboard SQL editor is banned for writes; use read-only tools for read-only queries.
+
+Branch worktrees and cloud sessions follow the same rule and note in the PR which migrations they applied to the shared production database: one prod DB is shared across all worktrees, so any branch that migrates puts `main` out of sync until it merges.
 
 ### Every new table, view or RPC needs an explicit grants block
 
