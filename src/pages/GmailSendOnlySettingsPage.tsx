@@ -22,6 +22,7 @@ const ERROR_TEXT: Record<string, string> = {
   unexpected_read_scope:
     'Google returned access to read your mailbox, which this connection must not have. Remove OVIS from your Google account permissions (myaccount.google.com/permissions) and connect again.',
   gmail_already_connected: 'That Gmail account is already connected to another OVIS user.',
+  gmail_account_mismatch: 'That was a different Google account. Connect the Gmail account with the same address as your OVIS login.',
   state_expired: 'The connection took too long. Please try again.',
   invalid_state: 'The connection request could not be verified. Please try again.',
   not_allowed: 'Your account is not allowed to connect Gmail this way.',

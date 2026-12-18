@@ -81,7 +81,7 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
     const { data: stateUser } = await supabase
-      .from('user').select('ovis_role').eq('id', stateData.user_id).maybeSingle();
+      .from('user').select('ovis_role, email').eq('id', stateData.user_id).maybeSingle();
     if (!stateUser) {
       console.warn(`Gmail connect refused: no user ${stateData.user_id}`);
       return Response.redirect(`${FRONTEND_ERROR_URL}&message=not_allowed`);
@@ -164,6 +164,26 @@ serve(async (req) => {
     }
 
     const userInfo: GoogleUserInfo = await userInfoResponse.json();
+
+    // The Gmail account must be the user's own: the address on their OVIS user row.
+    // Google's picker offers every account signed in to the browser, so without this a
+    // personal or someone else's Gmail could be attached to this OVIS user.
+    const ovisEmail = (stateUser.email ?? '').trim().toLowerCase();
+    const googleEmail = (userInfo.email ?? '').trim().toLowerCase();
+    if (!ovisEmail || googleEmail !== ovisEmail || userInfo.verified_email !== true) {
+      console.warn(`Gmail connect refused for ${stateData.user_id}: Google account does not match the OVIS email`);
+      // Give the grant back so nothing is left authorized on that Google account.
+      try {
+        await fetch('https://oauth2.googleapis.com/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token: tokens.refresh_token ?? tokens.access_token }),
+        });
+      } catch (e) {
+        console.error('Token revoke after mismatch failed:', e instanceof Error ? e.message : e);
+      }
+      return Response.redirect(`${FRONTEND_ERROR_URL}&message=gmail_account_mismatch`);
+    }
 
     // Calculate token expiration time
     const tokenExpiresAt = new Date(Date.now() + tokens.expires_in * 1000);

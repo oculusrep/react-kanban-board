@@ -472,6 +472,8 @@ const GmailSettingsPage: React.FC = () => {
       // Provide helpful guidance for scope issues
       if (message === 'missing_gmail_readonly_scope') {
         errorMsg = 'Google did not grant full email access. Please go to Google Cloud Console > OAuth consent screen and add "gmail.readonly" to the scopes, then try connecting again.';
+      } else if (message === 'gmail_account_mismatch') {
+        errorMsg = 'That was a different Google account. Connect the Gmail account with the same address as your OVIS login.';
       }
       setError(`Failed to connect Gmail: ${errorMsg}`);
       window.history.replaceState({}, '', window.location.pathname);

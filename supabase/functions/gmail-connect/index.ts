@@ -66,7 +66,7 @@ serve(async (req) => {
     // Get user from database
     const { data: user, error: userError } = await supabase
       .from('user')
-      .select('id, ovis_role')
+      .select('id, ovis_role, email')
       .eq('auth_user_id', authUserId)
       .single();
 
@@ -111,6 +111,9 @@ serve(async (req) => {
     authUrl.searchParams.set('access_type', 'offline'); // Get refresh token
     authUrl.searchParams.set('prompt', 'consent'); // Always show consent to get refresh token
     authUrl.searchParams.set('state', state);
+    // Suggest the user's own OVIS address on Google's account picker. gmail-callback
+    // refuses any other Gmail account, so this only saves a wrong pick.
+    if (user.email) authUrl.searchParams.set('login_hint', user.email);
 
     // Return the auth URL for frontend to redirect to
     return new Response(
