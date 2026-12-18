@@ -7,6 +7,7 @@ import { format, parseISO } from 'date-fns';
 import RecordMetadata from './RecordMetadata';
 import PortalAccessSection from './portal/PortalAccessSection';
 import { getDropboxPropertySyncService } from '../services/dropboxPropertySync';
+import { useCanEditContact } from '../hooks/useEditableContacts';
 import { PasteSignatureBox, applySignature, SIGNATURE_FIELD_MAP, type SignatureValues } from './contact/PasteSignatureBox';
 
 type Contact = Database['public']['Tables']['contact']['Row'];
@@ -25,6 +26,9 @@ const ContactOverviewTab: React.FC<ContactOverviewTabProps> = ({
   onSave
 }) => {
   console.log('ContactOverviewTab - isNewContact:', isNewContact, 'contact:', contact);
+  // Existing contacts the user may not edit (contacts_editable) are shown read-only.
+  const editCheck = useCanEditContact(isNewContact ? null : contact?.id);
+  const readOnly = !isNewContact && !!contact?.id && !editCheck.canEdit;
   const [clients, setClients] = useState<Client[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -82,6 +86,7 @@ const ContactOverviewTab: React.FC<ContactOverviewTabProps> = ({
 
   // Handle field updates with auto-save (following PropertyDetailScreen pattern)
   const handleFieldUpdate = async (field: keyof Contact, value: any) => {
+    if (readOnly) return;
     updateField(field, value);
 
     // Auto-save immediately on field change (inline editing pattern)
@@ -150,6 +155,7 @@ const ContactOverviewTab: React.FC<ContactOverviewTabProps> = ({
   };
 
   const saveSignatureFields = async (contactId: string, changes: Partial<Contact>) => {
+    if (readOnly) return;
     setAutoSaveStatus('saving');
     try {
       const { data, error } = await supabase
@@ -255,7 +261,14 @@ const ContactOverviewTab: React.FC<ContactOverviewTabProps> = ({
         </div>
       )}
 
-      <PasteSignatureBox onFill={fillFromSignature} />
+      {readOnly && editCheck.checked && (
+        <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
+          You can view this contact but not edit it. You can edit contacts you created or that are on your deals and site submits.
+        </div>
+      )}
+
+      <fieldset disabled={readOnly} className="m-0 min-w-0 space-y-8 border-0 p-0">
+      {!readOnly && <PasteSignatureBox onFill={fillFromSignature} />}
 
       {/* Basic Information Section */}
       <div className="bg-white shadow rounded-lg p-6 space-y-4">
@@ -639,6 +652,7 @@ const ContactOverviewTab: React.FC<ContactOverviewTabProps> = ({
           />
         )}
       </div>
+      </fieldset>
     </div>
   );
 };

@@ -4,6 +4,7 @@ import { Database } from '../../database-schema';
 import { useAuth } from '../contexts/AuthContext';
 import { prepareInsert, prepareUpdate } from '../lib/supabaseHelpers';
 import { applySignature, PasteSignatureBox, type SignatureValues } from './contact/PasteSignatureBox';
+import { useCanEditContact } from '../hooks/useEditableContacts';
 
 type Contact = Database['public']['Tables']['contact']['Row'];
 type ContactInsert = Database['public']['Tables']['contact']['Insert'];
@@ -78,6 +79,9 @@ const ContactFormModal: React.FC<ContactFormModalProps> = ({
   notice,
 }) => {
   const { user } = useAuth();
+  // Editing an existing contact the user may not edit (contacts_editable): no Save.
+  const editCheck = useCanEditContact(isOpen ? contactId : null);
+  const editBlocked = !!contactId && editCheck.checked && !editCheck.canEdit;
   const [formData, setFormData] = useState<FormData>({
     first_name: '',
     last_name: '',
@@ -268,6 +272,7 @@ const ContactFormModal: React.FC<ContactFormModalProps> = ({
   };
 
   const handleSave = async () => {
+    if (contactId && !editCheck.canEdit) return;
     if (!validateForm()) return;
 
     setSaving(true);
@@ -760,6 +765,11 @@ const ContactFormModal: React.FC<ContactFormModalProps> = ({
 
         {/* Footer Actions */}
         <div className="border-t border-gray-200 p-4 bg-gray-50">
+          {editBlocked && (
+            <p className="mb-3 text-sm text-gray-700">
+              You can view this contact but not edit it. You can edit contacts you created or that are on your deals and site submits.
+            </p>
+          )}
           <div className="flex justify-end space-x-3">
             <button
               type="button"
@@ -772,7 +782,7 @@ const ContactFormModal: React.FC<ContactFormModalProps> = ({
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || loading}
+              disabled={saving || loading || (!!contactId && !editCheck.canEdit)}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Save Contact'}
