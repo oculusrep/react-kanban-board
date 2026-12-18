@@ -4,7 +4,7 @@ import { supabase } from '../../../lib/supabaseClient';
 import { useLayerManager } from './LayerManager';
 import { ModernMarkerStyles } from '../utils/modernMarkers';
 import { Database } from '../../../database-schema';
-import { isTouchDevice } from '../../../utils/deviceDetection';
+import { isTouchInput, isMultiTouch, touchPoint, claimTouchContextMenu } from '../../../utils/deviceDetection';
 import {
   loadMarkerLibrary,
   getMarkerLibrary,
@@ -508,10 +508,11 @@ const PropertyLayer: React.FC<PropertyLayerProps> = ({
         content.addEventListener('contextmenu', (e) => {
           e.preventDefault();
           e.stopPropagation();
+          if (isTouchInput(e) && !claimTouchContextMenu()) return;
           onPropertyRightClick(property, e.clientX, e.clientY);
         });
 
-        if (isTouchDevice()) {
+        { // Long-press: registered on every device; reacts only to touch input
           let touchMoved = false;
           let touchStartPos = { x: 0, y: 0 };
           let longPressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -530,7 +531,7 @@ const PropertyLayer: React.FC<PropertyLayerProps> = ({
             touchStartPos = { x: touch.clientX, y: touch.clientY };
 
             longPressTimer = setTimeout(() => {
-              if (!touchMoved) {
+              if (!touchMoved && claimTouchContextMenu()) {
                 wasLongPress = true;
                 onPropertyRightClick(property, touchStartPos.x, touchStartPos.y);
               }
@@ -608,38 +609,42 @@ const PropertyLayer: React.FC<PropertyLayerProps> = ({
 
       if (onPropertyRightClick) {
         marker.addListener('rightclick', (event: google.maps.MapMouseEvent) => {
-          if (event.domEvent) {
+          if (event.domEvent && !(isTouchInput(event.domEvent) && !claimTouchContextMenu())) {
             event.domEvent.preventDefault();
             event.domEvent.stopPropagation();
             onPropertyRightClick(property, event.domEvent.clientX, event.domEvent.clientY);
           }
         });
 
-        if (isTouchDevice()) {
+        { // Long-press: registered on every device; reacts only to touch input
           let touchMoved = false;
           let touchStartPos = { x: 0, y: 0 };
 
           marker.addListener('mousedown', (event: google.maps.MapMouseEvent) => {
-            if (event.domEvent && event.domEvent instanceof TouchEvent) {
-              if (event.domEvent.touches.length > 1) {
+            if (event.domEvent && isTouchInput(event.domEvent)) {
+              if (isMultiTouch(event.domEvent)) {
                 touchStartTime = 0;
                 return;
               }
               touchStartTime = Date.now();
               touchMoved = false;
               wasLongPress = false;
-              const touch = event.domEvent.touches[0];
+              const tp = touchPoint(event.domEvent);
+              if (!tp) return;
+              const touch = { clientX: tp.x, clientY: tp.y };
               touchStartPos = { x: touch.clientX, y: touch.clientY };
             }
           });
 
           marker.addListener('mousemove', (event: google.maps.MapMouseEvent) => {
-            if (touchStartTime && event.domEvent && event.domEvent instanceof TouchEvent) {
-              if (event.domEvent.touches.length > 1) {
+            if (touchStartTime && event.domEvent && isTouchInput(event.domEvent)) {
+              if (isMultiTouch(event.domEvent)) {
                 touchStartTime = 0;
                 return;
               }
-              const touch = event.domEvent.touches[0];
+              const tp = touchPoint(event.domEvent);
+              if (!tp) return;
+              const touch = { clientX: tp.x, clientY: tp.y };
               const deltaX = Math.abs(touch.clientX - touchStartPos.x);
               const deltaY = Math.abs(touch.clientY - touchStartPos.y);
               if (deltaX > 10 || deltaY > 10) {
@@ -649,11 +654,12 @@ const PropertyLayer: React.FC<PropertyLayerProps> = ({
           });
 
           marker.addListener('mouseup', (event: google.maps.MapMouseEvent) => {
-            if (touchStartTime && event.domEvent && event.domEvent instanceof TouchEvent) {
+            if (touchStartTime && event.domEvent && isTouchInput(event.domEvent)) {
               const touchDuration = Date.now() - touchStartTime;
-              if (touchDuration >= 500 && !touchMoved) {
+              if (touchDuration >= 500 && !touchMoved && claimTouchContextMenu()) {
                 wasLongPress = true;
-                const touch = event.domEvent.changedTouches[0];
+                const tp = touchPoint(event.domEvent) ?? touchStartPos;
+                const touch = { clientX: tp.x, clientY: tp.y };
                 onPropertyRightClick(property, touch.clientX, touch.clientY);
                 event.domEvent.preventDefault();
                 event.domEvent.stopPropagation();

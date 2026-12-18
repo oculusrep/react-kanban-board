@@ -3,7 +3,7 @@ import { MarkerClusterer } from '@googlemaps/markerclusterer';
 import { supabase } from '../../../lib/supabaseClient';
 import { useLayerManager } from './LayerManager';
 import { createStageMarkerIcon, createVerifiedStageMarkerIcon } from '../utils/stageMarkers';
-import { isTouchDevice, addLongPressListener } from '../../../utils/deviceDetection';
+import { addLongPressListener, isTouchInput, isMultiTouch, touchPoint, claimTouchContextMenu } from '../../../utils/deviceDetection';
 import {
   loadMarkerLibrary,
   getMarkerLibrary,
@@ -683,11 +683,12 @@ const SiteSubmitLayer: React.FC<SiteSubmitLayerProps> = ({
           content.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (isTouchInput(e) && !claimTouchContextMenu()) return;
             onSiteSubmitRightClick(siteSubmit, e.clientX, e.clientY);
           });
 
           // Long-press support for touch devices on AdvancedMarkerElement
-          if (isTouchDevice()) {
+          { // Long-press: registered on every device; reacts only to touch input
             let touchMoved = false;
             let touchStartPos = { x: 0, y: 0 };
             let longPressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -706,7 +707,7 @@ const SiteSubmitLayer: React.FC<SiteSubmitLayerProps> = ({
               touchStartPos = { x: touch.clientX, y: touch.clientY };
 
               longPressTimer = setTimeout(() => {
-                if (!touchMoved) {
+                if (!touchMoved && claimTouchContextMenu()) {
                   console.log('📱 Long press on site submit marker:', siteSubmit.site_submit_name);
                   wasLongPress = true;
                   onSiteSubmitRightClick(siteSubmit, touchStartPos.x, touchStartPos.y);
@@ -784,7 +785,7 @@ const SiteSubmitLayer: React.FC<SiteSubmitLayerProps> = ({
         // Add right-click listener for site submit markers
         if (onSiteSubmitRightClick) {
           marker.addListener('rightclick', (event: google.maps.MapMouseEvent) => {
-            if (event.domEvent) {
+            if (event.domEvent && !(isTouchInput(event.domEvent) && !claimTouchContextMenu())) {
               event.domEvent.preventDefault();
               event.domEvent.stopPropagation();
               onSiteSubmitRightClick(siteSubmit, event.domEvent.clientX, event.domEvent.clientY);
@@ -792,13 +793,13 @@ const SiteSubmitLayer: React.FC<SiteSubmitLayerProps> = ({
           });
 
           // Add long-press support for touch devices
-          if (isTouchDevice()) {
+          { // Long-press: registered on every device; reacts only to touch input
             let touchMoved = false;
             let touchStartPos = { x: 0, y: 0 };
 
             marker.addListener('mousedown', (event: google.maps.MapMouseEvent) => {
-              if (event.domEvent && event.domEvent instanceof TouchEvent) {
-                if (event.domEvent.touches.length > 1) {
+              if (event.domEvent && isTouchInput(event.domEvent)) {
+                if (isMultiTouch(event.domEvent)) {
                   touchStartTime = 0;
                   return;
                 }
@@ -806,19 +807,23 @@ const SiteSubmitLayer: React.FC<SiteSubmitLayerProps> = ({
                 touchStartTime = Date.now();
                 touchMoved = false;
                 wasLongPress = false;
-                const touch = event.domEvent.touches[0];
+                const tp = touchPoint(event.domEvent);
+                if (!tp) return;
+                const touch = { clientX: tp.x, clientY: tp.y };
                 touchStartPos = { x: touch.clientX, y: touch.clientY };
               }
             });
 
             marker.addListener('mousemove', (event: google.maps.MapMouseEvent) => {
-              if (touchStartTime && event.domEvent && event.domEvent instanceof TouchEvent) {
-                if (event.domEvent.touches.length > 1) {
+              if (touchStartTime && event.domEvent && isTouchInput(event.domEvent)) {
+                if (isMultiTouch(event.domEvent)) {
                   touchStartTime = 0;
                   return;
                 }
 
-                const touch = event.domEvent.touches[0];
+                const tp = touchPoint(event.domEvent);
+                if (!tp) return;
+                const touch = { clientX: tp.x, clientY: tp.y };
                 const deltaX = Math.abs(touch.clientX - touchStartPos.x);
                 const deltaY = Math.abs(touch.clientY - touchStartPos.y);
                 if (deltaX > 10 || deltaY > 10) {
@@ -828,12 +833,13 @@ const SiteSubmitLayer: React.FC<SiteSubmitLayerProps> = ({
             });
 
             marker.addListener('mouseup', (event: google.maps.MapMouseEvent) => {
-              if (touchStartTime && event.domEvent && event.domEvent instanceof TouchEvent) {
+              if (touchStartTime && event.domEvent && isTouchInput(event.domEvent)) {
                 const touchDuration = Date.now() - touchStartTime;
-                if (touchDuration >= 500 && !touchMoved) {
+                if (touchDuration >= 500 && !touchMoved && claimTouchContextMenu()) {
                   console.log('📱 Long press on site submit marker:', siteSubmit.site_submit_name);
                   wasLongPress = true;
-                  const touch = event.domEvent.changedTouches[0];
+                  const tp = touchPoint(event.domEvent) ?? touchStartPos;
+                  const touch = { clientX: tp.x, clientY: tp.y };
                   onSiteSubmitRightClick(siteSubmit, touch.clientX, touch.clientY);
                   event.domEvent.preventDefault();
                   event.domEvent.stopPropagation();

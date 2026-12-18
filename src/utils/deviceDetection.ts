@@ -15,13 +15,49 @@ export const isMobile = (): boolean => {
   );
 };
 
-export const isDesktop = (): boolean => {
-  return !isTouchDevice() && !isMobile();
+// Context menus: decide per EVENT, never per device. A Windows laptop with a touchscreen
+// reports touch support (maxTouchPoints > 0) but is mostly used with a mouse, so a
+// device check ("no right-click on touch devices") broke the mouse right-click there.
+// Register both the right-click and the long-press handlers everywhere, and let each
+// event say what it is.
+
+/** True when the event came from a finger or stylus, false for a mouse. */
+export const isTouchInput = (e: Event | null | undefined): boolean => {
+  if (!e) return false;
+  if (typeof TouchEvent !== 'undefined' && e instanceof TouchEvent) return true;
+  const pointerType = (e as PointerEvent).pointerType;
+  if (pointerType) return pointerType === 'touch' || pointerType === 'pen';
+  // Safari's contextmenu/mouse events have no pointerType: synthesized-from-touch mouse
+  // events say so here (Chrome), otherwise it is a mouse.
+  return !!(e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities?.firesTouchEvents;
 };
 
-export const supportsRightClick = (): boolean => {
-  // Right-click context menus work best on desktop with mouse
-  return isDesktop();
+/** Screen point of a touch input: the first finger, or the lifted one on touchend. */
+export const touchPoint = (e: Event): { x: number; y: number } | null => {
+  if (typeof TouchEvent !== 'undefined' && e instanceof TouchEvent) {
+    const t = e.touches[0] ?? e.changedTouches[0];
+    return t ? { x: t.clientX, y: t.clientY } : null;
+  }
+  if ('clientX' in e) return { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY };
+  return null;
+};
+
+/** A second finger is down (pinch/zoom): cancels a long-press. */
+export const isMultiTouch = (e: Event): boolean => {
+  if (typeof TouchEvent !== 'undefined' && e instanceof TouchEvent) return e.touches.length > 1;
+  return (e as PointerEvent).isPrimary === false;
+};
+
+// One context menu per touch press. On a touchscreen a long-press can fire both the
+// browser's own contextmenu event (pointerType 'touch') and our long-press timer;
+// whichever comes first opens the menu, the other is ignored. Mouse right-clicks never
+// go through this.
+let lastTouchMenuAt = 0;
+export const claimTouchContextMenu = (): boolean => {
+  const now = Date.now();
+  if (now - lastTouchMenuAt < 1500) return false;
+  lastTouchMenuAt = now;
+  return true;
 };
 
 // Long-press handler for touch devices (like iPad)

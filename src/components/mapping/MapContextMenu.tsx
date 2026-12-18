@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface MapContextMenuProps {
   x: number;
@@ -27,24 +27,42 @@ const MapContextMenu: React.FC<MapContextMenuProps> = ({
   onCreateComp,
   onClose,
 }) => {
+  // When the menu opened: after a touch long-press the browser sends a click as the
+  // finger lifts, which would land on the backdrop and close the menu at once.
+  const openedAt = useRef(0);
+  useEffect(() => {
+    if (isVisible) openedAt.current = Date.now();
+  }, [isVisible, x, y]);
+  const closeFromBackdrop = () => {
+    if (Date.now() - openedAt.current < 500) return;
+    onClose();
+  };
+
+  // Keep the whole menu on screen, using its real size (it grows with the options shown).
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 200, h: 200 });
+  useEffect(() => {
+    if (!isVisible || !menuRef.current) return;
+    const r = menuRef.current.getBoundingClientRect();
+    if (r.width !== size.w || r.height !== size.h) setSize({ w: r.width, h: r.height });
+  });
+
   if (!isVisible || !coordinates) return null;
 
-  // Constrain menu position to viewport to prevent horizontal scrolling
-  const menuWidth = 200;
-  const menuHeight = 200; // approximate
-  const constrainedX = Math.min(x, window.innerWidth - menuWidth - 10);
-  const constrainedY = Math.min(y, window.innerHeight - menuHeight - 10);
+  const constrainedX = Math.min(x, window.innerWidth - size.w - 10);
+  const constrainedY = Math.min(y, window.innerHeight - size.h - 10);
 
   return (
     <>
       {/* Backdrop to close menu */}
       <div
         className="fixed inset-0 z-[30]"
-        onClick={onClose}
+        onClick={closeFromBackdrop}
       />
 
       {/* Context Menu */}
       <div
+        ref={menuRef}
         className="fixed z-[40] bg-white rounded-lg shadow-xl border border-gray-200 py-2 min-w-[200px]"
         style={{
           left: `${Math.max(10, constrainedX)}px`,
