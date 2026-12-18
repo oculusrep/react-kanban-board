@@ -84,7 +84,7 @@ import SiteSubmitLegend from '../components/mapping/SiteSubmitLegend';
 import ContactFormModal from '../components/ContactFormModal';
 import { STAGE_CATEGORIES } from '../components/mapping/SiteSubmitPin';
 import { Link, useLocation } from 'react-router-dom';
-import { supportsRightClick, isTouchDevice } from '../utils/deviceDetection';
+import { isTouchInput, isMultiTouch, touchPoint, claimTouchContextMenu } from '../utils/deviceDetection';
 import { supabase } from '../lib/supabaseClient';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
@@ -467,8 +467,12 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   // Flag to prevent property context menu when site submit was just clicked
   const [suppressPropertyContextMenu, setSuppressPropertyContextMenu] = useState<boolean>(false);
 
-  // Flag to prevent map context menu when a marker was just right-clicked
-  const [suppressMapContextMenu, setSuppressMapContextMenu] = useState<boolean>(false);
+  // Flag to prevent map context menu when a marker was just right-clicked. A ref: the map
+  // listeners are registered once, and a state value captured then would stay false.
+  const suppressMapContextMenuRef = useRef<boolean>(false);
+  // When a touch long-press last opened the map menu: the click that follows lifting the
+  // finger must not close it again.
+  const mapMenuTouchOpenedAtRef = useRef<number>(0);
 
   // Delete property state
   const [propertyToDelete, setPropertyToDelete] = useState<string | null>(null);
@@ -1183,8 +1187,11 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
 
     // Add click listener for pin dropping
     map.addListener('click', (event: google.maps.MapMouseEvent) => {
-      // Close context menus on any click (they handle their own click events to stay open)
-      setContextMenu(prev => ({ ...prev, isVisible: false }));
+      // Close context menus on any click (they handle their own click events to stay open).
+      // Not the click that ends the touch long-press which just opened the map menu.
+      if (Date.now() - mapMenuTouchOpenedAtRef.current > 500) {
+        setContextMenu(prev => ({ ...prev, isVisible: false }));
+      }
       setPropertyContextMenu(prev => ({ ...prev, isVisible: false }));
       setSiteSubmitContextMenu(prev => ({ ...prev, isVisible: false }));
 
@@ -1231,126 +1238,84 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
       }
     });
 
-    // Add right-click listener for desktop context menu
-    if (supportsRightClick()) {
-      map.addListener('rightclick', (event: google.maps.MapMouseEvent) => {
-        // Don't show map context menu if a marker was just right-clicked
-        if (suppressMapContextMenu) {
-          console.log('🚫 Marker was right-clicked, skipping map context menu');
-          return;
-        }
+    // Map context menu: mouse right-click AND touch long-press, decided per event
+    // (isTouchInput), never per device. A touchscreen Windows laptop is "a touch device"
+    // but is used with a mouse; gating on the device dropped its right-click, and the
+    // long-press below only understood TouchEvent, while Chrome/Edge on Windows hand
+    // Google Maps pointer events. Both handlers are now always registered.
+    const openMapMenu = (latLng: google.maps.LatLng, x: number, y: number, viaTouch: boolean) => {
+      if (viaTouch) mapMenuTouchOpenedAtRef.current = Date.now();
+      setContextMenu({ isVisible: true, x, y, coordinates: { lat: latLng.lat(), lng: latLng.lng() } });
+    };
 
-        if (event.latLng && event.domEvent && 'clientX' in event.domEvent && 'clientY' in event.domEvent) {
-          const lat = event.latLng.lat();
-          const lng = event.latLng.lng();
+    // Mouse right-click (and the browser's own touch long-press contextmenu, if it fires).
+    map.addListener('rightclick', (event: google.maps.MapMouseEvent) => {
+      // Don't show map context menu if a marker was just right-clicked
+      if (suppressMapContextMenuRef.current) {
+        console.log('🚫 Marker was right-clicked, skipping map context menu');
+        return;
+      }
+      if (!event.latLng || !event.domEvent || !('clientX' in event.domEvent)) return;
+      // A touch press can also reach the long-press handler below: one menu per press.
+      if (isTouchInput(event.domEvent) && !claimTouchContextMenu()) return;
+      openMapMenu(event.latLng, (event.domEvent as MouseEvent).clientX, (event.domEvent as MouseEvent).clientY, isTouchInput(event.domEvent));
+    });
 
-          setContextMenu({
-            isVisible: true,
-            x: event.domEvent.clientX,
-            y: event.domEvent.clientY,
-            coordinates: { lat, lng },
-          });
-        }
-      });
-    }
-
-    // Add long-press listener for touch devices (iPad, mobile)
-    if (isTouchDevice()) {
+    // Touch long-press (iPad, phones, touchscreen laptops). Reacts only to touch/pen input,
+    // as TouchEvent or as PointerEvent (pointerType 'touch' | 'pen').
+    {
       let touchStartTime = 0;
       let touchMoved = false;
       let touchStartPos = { x: 0, y: 0 };
       let touchLatLng: google.maps.LatLng | null = null;
 
       map.addListener('mousedown', (event: google.maps.MapMouseEvent) => {
-        if (event.domEvent && event.domEvent instanceof TouchEvent && event.latLng) {
-          // Cancel long-press if multi-touch (pinch/zoom)
-          if (event.domEvent.touches.length > 1) {
-            touchStartTime = 0;
-            console.log('🚫 Multi-touch detected, canceling long-press');
-            return;
-          }
-
-          touchStartTime = Date.now();
-          touchMoved = false;
-          touchLatLng = event.latLng;
-          const touch = event.domEvent.touches[0];
-          touchStartPos = { x: touch.clientX, y: touch.clientY };
-          console.log('📱 Touch start on map at:', touchLatLng.lat(), touchLatLng.lng());
+        if (!event.domEvent || !isTouchInput(event.domEvent) || !event.latLng) return;
+        // Cancel long-press if multi-touch (pinch/zoom)
+        if (isMultiTouch(event.domEvent)) {
+          touchStartTime = 0;
+          return;
         }
+        const pt = touchPoint(event.domEvent);
+        if (!pt) return;
+        touchStartTime = Date.now();
+        touchMoved = false;
+        touchLatLng = event.latLng;
+        touchStartPos = pt;
       });
 
       map.addListener('mousemove', (event: google.maps.MapMouseEvent) => {
-        if (touchStartTime && event.domEvent && event.domEvent instanceof TouchEvent) {
-          // Cancel long-press if multi-touch detected during move
-          if (event.domEvent.touches.length > 1) {
-            touchStartTime = 0;
-            console.log('🚫 Multi-touch during move, canceling long-press');
-            return;
-          }
-
-          const touch = event.domEvent.touches[0];
-          const deltaX = Math.abs(touch.clientX - touchStartPos.x);
-          const deltaY = Math.abs(touch.clientY - touchStartPos.y);
-
-          // Use 10px threshold to allow for small finger movements while panning
-          if (deltaX > 10 || deltaY > 10) {
-            if (!touchMoved) {
-              console.log('👆 Movement detected, canceling long-press:', { deltaX, deltaY });
-            }
-            touchMoved = true;
-          }
+        if (!touchStartTime || !event.domEvent || !isTouchInput(event.domEvent)) return;
+        if (isMultiTouch(event.domEvent)) {
+          touchStartTime = 0;
+          return;
+        }
+        const pt = touchPoint(event.domEvent);
+        // Use 10px threshold to allow for small finger movements
+        if (pt && (Math.abs(pt.x - touchStartPos.x) > 10 || Math.abs(pt.y - touchStartPos.y) > 10)) {
+          touchMoved = true;
         }
       });
 
+      // Panning by finger: Maps may stop sending mousemove once it takes the gesture.
+      map.addListener('dragstart', () => {
+        touchMoved = true;
+      });
+
       map.addListener('mouseup', (event: google.maps.MapMouseEvent) => {
-        if (touchStartTime && event.domEvent && event.domEvent instanceof TouchEvent && touchLatLng) {
-          const touchDuration = Date.now() - touchStartTime;
-
-          // Log for debugging
-          if (touchMoved) {
-            console.log('👆 Touch ended with movement - no context menu');
-          } else if (touchDuration < 1500) {
-            console.log('⚡ Touch too short for long-press:', touchDuration, 'ms');
-          }
-
-          if (touchDuration >= 1500 && !touchMoved && touchLatLng) {
-            // Don't show map context menu if a marker was just long-pressed
-            if (suppressMapContextMenu) {
-              console.log('🚫 Marker was long-pressed, skipping map context menu');
-              touchStartTime = 0;
-              return;
-            }
-
-            console.log('📱 Long press detected on map at:', touchLatLng.lat(), touchLatLng.lng());
-            const touch = event.domEvent.changedTouches[0];
-
-            // Capture coordinates in local constant for use in setTimeout closure
-            const capturedLat = touchLatLng.lat();
-            const capturedLng = touchLatLng.lng();
-
-            setContextMenu({
-              isVisible: true,
-              x: touch.clientX,
-              y: touch.clientY,
-              coordinates: { lat: capturedLat, lng: capturedLng },
-            });
-
-            // Re-open after delay to ensure it stays visible
-            setTimeout(() => {
-              setContextMenu(prev => ({
-                ...prev,
-                isVisible: true,
-                x: touch.clientX,
-                y: touch.clientY,
-                coordinates: { lat: capturedLat, lng: capturedLng },
-              }));
-            }, 100);
-
-            event.domEvent.preventDefault();
-            event.domEvent.stopPropagation();
-          }
-          touchStartTime = 0;
-        }
+        if (!touchStartTime || !event.domEvent || !isTouchInput(event.domEvent) || !touchLatLng) return;
+        const touchDuration = Date.now() - touchStartTime;
+        const latLng = touchLatLng;
+        touchStartTime = 0;
+        if (touchMoved || touchDuration < 1500) return;
+        // Don't show map context menu if a marker was just long-pressed
+        if (suppressMapContextMenuRef.current) return;
+        if (!claimTouchContextMenu()) return;
+        const pt = touchPoint(event.domEvent) ?? touchStartPos;
+        console.log('📱 Long press detected on map at:', latLng.lat(), latLng.lng());
+        openMapMenu(latLng, pt.x, pt.y, true);
+        event.domEvent.preventDefault();
+        event.domEvent.stopPropagation();
       });
     }
   };
@@ -1722,8 +1687,8 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     setContextMenu(prev => ({ ...prev, isVisible: false }));
 
     // Set flag to suppress map context menu
-    setSuppressMapContextMenu(true);
-    setTimeout(() => setSuppressMapContextMenu(false), 200);
+    suppressMapContextMenuRef.current = true;
+    setTimeout(() => { suppressMapContextMenuRef.current = false; }, 200);
 
     // Open context menu first, THEN set the flag (so it opens before map click closes it)
     setPropertyContextMenu({
@@ -1762,8 +1727,8 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     setTimeout(() => setSuppressPropertyContextMenu(false), 200);
 
     // Set flag to suppress map context menu
-    setSuppressMapContextMenu(true);
-    setTimeout(() => setSuppressMapContextMenu(false), 100);
+    suppressMapContextMenuRef.current = true;
+    setTimeout(() => { suppressMapContextMenuRef.current = false; }, 100);
 
     // Open context menu first
     setSiteSubmitContextMenu({
@@ -2151,8 +2116,8 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
   const handleLicensedStoreRightClick = (store: StarbucksLicensedStore, x: number, y: number) => {
     setSiteSubmitContextMenu(prev => ({ ...prev, isVisible: false }));
     setPropertyContextMenu(prev => ({ ...prev, isVisible: false }));
-    setSuppressMapContextMenu(true);
-    setTimeout(() => setSuppressMapContextMenu(false), 100);
+    suppressMapContextMenuRef.current = true;
+    setTimeout(() => { suppressMapContextMenuRef.current = false; }, 100);
     setLicensedStoreContextMenu({ isVisible: true, x, y, store });
   };
 
