@@ -91,7 +91,7 @@ Every box below ends up enforced in DB or edge. **Bold** = UI-only today, needs 
 
 | Group | Reports |
 |---|---|
-| Pipeline | Deal Compare, Deal vs Salesforce, Deal Velocity (+ historical), Site Submit Dashboard, Assignments, Prospecting Scorecard, Goal Dashboard, Rob Report |
+| Pipeline | Deal Compare, Deal vs Salesforce, Deal Velocity (+ historical), Site Submit Dashboard, Assignments, Prospecting Scorecard, Goal Dashboard, Rob Report (commission figures only with Commission view) |
 | Financial | Deal Reconciliation, Payment Reconciliation, Mike Is Owed, Unpaid Referral Fees, Arty's Draw |
 | Admin | Property Data Quality, Dropbox Sync Admin |
 
@@ -138,11 +138,10 @@ their real RLS:
 5. Remove dead flags (incl. `can_view_all_deals` on `broker_full`), collapse reports to 3 groups,
    remove role-name lists; add the CI check.
 
-## 5. Open questions (new)
+## 5. Later decisions (2026-12-18)
 
-1. Rob Report shows a commission summary and is used by the coach. Under decision 3 its figures need
-   Commission view, which the coach role does not have. Give coach Commission view, or show the coach
-   the report without commission figures?
-2. Deal-team membership has no admin UI yet (SQL only). Add a members picker to the deal-team
-   settings as part of this build, or leave it in SQL?
-
+- **Rob Report for the coach:** the coach does NOT get Commission view. The coach sees the Rob Report
+  with commission figures hidden. Enforced in data, not only the UI: the report's view/RPC returns
+  commission columns as null unless the caller holds Commission view.
+- **Team-member picker:** part of the User Management build, admin only. It edits `deal_team_user`
+  (admin-only writes are already enforced by its RLS policy).
