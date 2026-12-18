@@ -730,7 +730,8 @@ export default function PortalChatTab({ siteSubmitId, showInternalComments, prop
         }}
       >
         {/* Always-visible cross-post button (works on touch devices too) */}
-        {propertyId && !comment.activity_type && !isEditing && !isDeleting && (
+        {/* OVIS users only: property_note writes are refused for portal logins */}
+        {userRole && propertyId && !comment.activity_type && !isEditing && !isDeleting && (
           <div className="absolute right-2 top-1 z-10">
             {crossPostSuccess === comment.id ? (
               <span className="px-1.5 py-0.5 text-green-600 bg-white border border-green-200 rounded shadow-sm inline-flex">
