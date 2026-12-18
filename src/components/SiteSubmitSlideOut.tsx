@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import SlideOutPanel from './SlideOutPanel';
-import ConfirmDialog from './ConfirmDialog';
-import { supabase } from '../lib/supabaseClient';
+import SiteSubmitDeleteDialog, { deleteSiteSubmits } from './shared/SiteSubmitDeleteDialog';
 
 interface SiteSubmitSlideOutProps {
   isOpen: boolean;
@@ -42,12 +41,9 @@ export default function SiteSubmitSlideOut({
     setDeleting(true);
 
     try {
-      const { error } = await supabase
-        .from('site_submit')
-        .delete()
-        .eq('id', siteSubmitId);
+      const { error } = await deleteSiteSubmits([siteSubmitId]);
 
-      if (error) throw error;
+      if (error) throw new Error(error);
 
       // Close the slideout
       onClose();
@@ -95,14 +91,10 @@ export default function SiteSubmitSlideOut({
         />
       </SlideOutPanel>
 
-      <ConfirmDialog
-        isOpen={showDeleteConfirm}
-        onClose={() => setShowDeleteConfirm(false)}
+      <SiteSubmitDeleteDialog
+        siteSubmitId={showDeleteConfirm ? siteSubmitId : null}
+        onCancel={() => setShowDeleteConfirm(false)}
         onConfirm={confirmDelete}
-        title="Delete Site Submit"
-        message="Are you sure you want to delete this site submit? This action cannot be undone."
-        confirmText="Delete"
-        confirmButtonClass="bg-red-600 hover:bg-red-700 text-white"
       />
     </>
   );

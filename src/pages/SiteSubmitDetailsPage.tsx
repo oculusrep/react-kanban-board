@@ -6,7 +6,7 @@ import { Database } from '../../database-schema';
 import PropertySelector from '../components/PropertySelector';
 import PropertyUnitSelector from '../components/PropertyUnitSelector';
 import Toast from '../components/Toast';
-import ConfirmDialog from '../components/ConfirmDialog';
+import SiteSubmitDeleteDialog, { deleteSiteSubmits } from '../components/shared/SiteSubmitDeleteDialog';
 import EmailComposerModal from '../components/EmailComposerModal';
 import { useToast } from '../hooks/useToast';
 import { useRecentlyViewed } from '../hooks/useRecentlyViewed';
@@ -560,12 +560,9 @@ const SiteSubmitDetailsPage: React.FC = () => {
     setShowDeleteConfirm(false);
 
     try {
-      const { error } = await supabase
-        .from('site_submit')
-        .delete()
-        .eq('id', siteSubmitId);
+      const { error } = await deleteSiteSubmits([siteSubmitId!]);
 
-      if (error) throw error;
+      if (error) throw new Error(error);
 
       showToast('Site submit deleted successfully!', { type: 'success' });
 
@@ -1175,12 +1172,9 @@ const SiteSubmitDetailsPage: React.FC = () => {
       />
 
       {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={showDeleteConfirm}
-        title="Delete Site Submit"
-        message="Are you sure you want to delete this site submit? This action cannot be undone."
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
+      <SiteSubmitDeleteDialog
+        siteSubmitId={showDeleteConfirm && siteSubmitId ? siteSubmitId : null}
+        siteSubmitName={formData.site_submit_name || null}
         onConfirm={confirmDelete}
         onCancel={() => setShowDeleteConfirm(false)}
       />

@@ -4,6 +4,7 @@ import { supabase } from "../lib/supabaseClient";
 import { ChevronDown, ChevronUp, Download, X, Filter, Check, RefreshCw } from "lucide-react";
 import PinDetailsSlideout from "../components/mapping/slideouts/PinDetailsSlideout";
 import SiteSubmitSlideOut from "../components/SiteSubmitSlideOut";
+import { deleteSiteSubmits } from "../components/shared/SiteSubmitDeleteDialog";
 import { exportClientSubmitReport } from "../lib/excelExport";
 import SiteSubmitCallList from "../components/sitesubmit/SiteSubmitCallList";
 
@@ -1317,20 +1318,21 @@ export default function SiteSubmitDashboardPage() {
     try {
       const idsToDelete = Array.from(selectedSiteSubmitIds);
 
-      const { error } = await supabase
-        .from('site_submit')
-        .delete()
-        .in('id', idsToDelete);
+      // Counts what was actually removed: a delete the database refuses removes nothing silently.
+      const { deleted, error } = await deleteSiteSubmits(idsToDelete);
 
-      if (error) throw error;
-
-      // Refresh data
+      // Refresh data (also after a partial delete)
       await fetchReportData(selectedClientId || undefined);
 
       // Clear selection and close modal
-      const deletedCount = idsToDelete.length;
+      const deletedCount = deleted;
       setSelectedSiteSubmitIds(new Set());
       setShowBulkDeleteConfirm(false);
+
+      if (error) {
+        alert(error);
+        return;
+      }
 
       alert(`Successfully deleted ${deletedCount} site submit(s)`);
     } catch (err) {

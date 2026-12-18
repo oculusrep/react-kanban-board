@@ -26,7 +26,7 @@ import ClientSelector from '../ClientSelector';
 import PropertyUnitSelector from '../../PropertyUnitSelector';
 import PropertyUnitsSection from '../../property/PropertyUnitsSection';
 import Toast from '../../Toast';
-import DeleteConfirmationModal from '../../DeleteConfirmationModal';
+import SiteSubmitDeleteDialog, { deleteSiteSubmits } from '../../shared/SiteSubmitDeleteDialog';
 import AssignmentSelector from '../AssignmentSelector';
 import { AssignmentSearchResult } from '../../../hooks/useAssignmentSearch';
 import AddAssignmentModal from '../../AddAssignmentModal';
@@ -518,12 +518,9 @@ const SubmitsTabContent: React.FC<{
     if (!siteSubmitToDelete) return;
 
     try {
-      const { error } = await supabase
-        .from('site_submit')
-        .delete()
-        .eq('id', siteSubmitToDelete.id);
+      const { error } = await deleteSiteSubmits([siteSubmitToDelete.id]);
 
-      if (error) throw error;
+      if (error) throw new Error(error);
 
       console.log('✅ Site submit deleted successfully:', siteSubmitToDelete.id);
 
@@ -537,7 +534,7 @@ const SubmitsTabContent: React.FC<{
       setSiteSubmitToDelete(null);
     } catch (err) {
       console.error('❌ Error deleting site submit:', err);
-      showToast('Failed to delete site submit. Please try again.', { type: 'error' });
+      showToast(err instanceof Error ? err.message : 'Failed to delete site submit. Please try again.', { type: 'error' });
     }
   };
 
@@ -626,17 +623,15 @@ const SubmitsTabContent: React.FC<{
       )}
       </div>
 
-      {/* Delete Confirmation Modal */}
-      <DeleteConfirmationModal
-        isOpen={deleteModalOpen}
-        onClose={() => {
+      {/* Delete Confirmation (checks the delete rule first) */}
+      <SiteSubmitDeleteDialog
+        siteSubmitId={deleteModalOpen ? siteSubmitToDelete?.id ?? null : null}
+        siteSubmitName={siteSubmitToDelete?.name}
+        onCancel={() => {
           setDeleteModalOpen(false);
           setSiteSubmitToDelete(null);
         }}
         onConfirm={confirmDeleteSiteSubmit}
-        title="Delete Site Submit"
-        itemName={siteSubmitToDelete?.name || 'this site submit'}
-        message="This action cannot be undone."
       />
     </>
   );
