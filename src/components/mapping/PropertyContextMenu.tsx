@@ -45,6 +45,7 @@ const PropertyContextMenu: React.FC<PropertyContextMenuProps> = ({
 
       {/* Context Menu */}
       <div
+        onContextMenu={(e) => e.preventDefault()} // a second right-click on the menu: no browser menu
         className="fixed z-[40] bg-white rounded-lg shadow-xl border border-gray-200 py-2 min-w-[200px]"
         style={{
           left: `${Math.max(10, constrainedX)}px`,

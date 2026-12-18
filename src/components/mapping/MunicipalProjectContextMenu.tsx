@@ -57,6 +57,7 @@ const MunicipalProjectContextMenu: React.FC<Props> = ({
   return (
     <div
       ref={menuRef}
+      onContextMenu={(e) => e.preventDefault()} // a second right-click on the menu: no browser menu
       className="fixed z-[10000] bg-white rounded-lg shadow-xl border min-w-[200px] py-1"
       style={{ left, top, borderColor: BRAND.slate }}
     >
