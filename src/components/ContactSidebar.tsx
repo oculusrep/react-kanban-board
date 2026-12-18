@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useCanViewNotes } from '../hooks/useCanViewNotes';
 import { supabase } from '../lib/supabaseClient';
 import { Database } from '../../database-schema';
 import RichTextNote from './RichTextNote';
@@ -313,6 +314,7 @@ const ContactSidebar: React.FC<ContactSidebarProps> = ({
   onDealClick,
   onClientClick
 }) => {
+  const canViewNotes = useCanViewNotes();
   const [notes, setNotes] = useState<Note[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
@@ -662,7 +664,8 @@ const ContactSidebar: React.FC<ContactSidebarProps> = ({
                 onToggle={() => toggleSidebarModule('files')}
               />
 
-              {/* Notes */}
+              {/* Notes (can_view_notes; hidden for broker_lite) */}
+              {canViewNotes && (
               <SidebarModule
                 title="Notes"
                 count={notes.length}
@@ -688,6 +691,7 @@ const ContactSidebar: React.FC<ContactSidebarProps> = ({
                   />
                 ))}
               </SidebarModule>
+              )}
             </>
           )}
         </div>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useCanViewNotes } from '../hooks/useCanViewNotes';
 import { supabase } from '../lib/supabaseClient';
 import { Database } from '../../database-schema';
 import RichTextNote from './RichTextNote';
@@ -240,6 +241,7 @@ const ClientSidebar: React.FC<ClientSidebarProps> = ({
   onContactModalChange,
   onSiteSubmitModalChange
 }) => {
+  const canViewNotes = useCanViewNotes();
   // Use the client contacts hook for many-to-many relationships
   const {
     relations: contactRelations,
@@ -778,7 +780,8 @@ const ClientSidebar: React.FC<ClientSidebarProps> = ({
                   onToggle={() => toggleSidebarModule('files')}
                 />
 
-                {/* Notes */}
+                {/* Notes (can_view_notes; hidden for broker_lite) */}
+                {canViewNotes && (
                 <SidebarModule
                   title="Notes"
                   count={notes.length}
@@ -803,6 +806,7 @@ const ClientSidebar: React.FC<ClientSidebarProps> = ({
                     />
                   ))}
                 </SidebarModule>
+                )}
               </>
             )}
           </div>
