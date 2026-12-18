@@ -1177,6 +1177,22 @@ const MappingPageContent: React.FC<MappingPageProps> = ({
     setMapInstance(map);
     console.log('Map loaded successfully:', map);
 
+    // Only the OVIS menus on the map: block the browser's own context menu (mouse
+    // right-click and touch long-press both fire 'contextmenu') inside the map element,
+    // which also holds every marker layer. Capture phase, so it runs even where a marker
+    // stops propagation; it only cancels the browser default, so Google Maps' rightclick
+    // and our marker handlers still run. Outside the map the browser menu is unchanged.
+    // Text fields inside the map (search boxes, info windows) keep the browser menu for paste.
+    const mapDiv = map.getDiv();
+    if (!mapDiv.dataset.ovisNoNativeMenu) {
+      mapDiv.dataset.ovisNoNativeMenu = '1';
+      mapDiv.addEventListener('contextmenu', (e) => {
+        const t = e.target as HTMLElement | null;
+        if (t?.closest('input, textarea, [contenteditable="true"]')) return;
+        e.preventDefault();
+      }, { capture: true });
+    }
+
     // Listen for Street View visibility changes to hide map controls when active
     const streetView = map.getStreetView();
     streetView.addListener('visible_changed', () => {
