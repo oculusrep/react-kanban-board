@@ -3,6 +3,8 @@ import { PaymentSplit } from '../lib/types';
 import PercentageInput from './PercentageInput';
 import { ValidationTotals } from '../hooks/usePaymentSplitValidation';
 import ArtySplitPayPanel, { ArtyDrawNetBoxes, useArtySplitState } from './payments/ArtySplitPayPanel';
+import PaidIndicator from './payments/PaidIndicator';
+import { useCanMarkPaid } from '../hooks/useCanMarkPaid';
 
 interface BrokerSplitEditorProps {
   split: PaymentSplit;
@@ -27,6 +29,7 @@ const BrokerSplitEditor: React.FC<BrokerSplitEditorProps> = ({
   const isArty = brokerName.toLowerCase().includes('arty') && !!split.id;
   const arty = useArtySplitState(isArty ? split.id : null);
   const [showArtySteps, setShowArtySteps] = useState(false);
+  const canMarkPaid = useCanMarkPaid();
   return (
     <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
       <div className="space-y-2 mb-4">
@@ -39,7 +42,9 @@ const BrokerSplitEditor: React.FC<BrokerSplitEditorProps> = ({
               ${(split.split_broker_total || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </div>
             {isArty ? (
-              <ArtyDrawNetBoxes state={arty.state} open={showArtySteps} onClick={() => setShowArtySteps((v) => !v)} />
+              <ArtyDrawNetBoxes state={arty.state} open={canMarkPaid && showArtySteps} onClick={() => { if (canMarkPaid) setShowArtySteps((v) => !v); }} />
+            ) : !canMarkPaid ? (
+              <PaidIndicator paid={split.paid} date={split.paid_date} />
             ) : onPaidChange && (
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -55,13 +60,13 @@ const BrokerSplitEditor: React.FC<BrokerSplitEditorProps> = ({
         </div>
 
         {/* Paid Date Input - shown when paid is checked */}
-        {isArty && showArtySteps && (
+        {isArty && canMarkPaid && showArtySteps && (
           <div className="rounded p-2" style={{ backgroundColor: '#F8FAFC' }}>
             <ArtySplitPayPanel paymentSplitId={split.id} onChanged={() => void arty.reload()} />
           </div>
         )}
 
-        {!isArty && split.paid && onPaidDateChange && (
+        {!isArty && canMarkPaid && split.paid && onPaidDateChange && (
           <div className="flex items-center gap-2 justify-end">
             <span className="text-xs text-gray-600">Paid on:</span>
             <input

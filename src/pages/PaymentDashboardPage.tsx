@@ -20,10 +20,12 @@ import DisbursementReportTab from '../components/payments/DisbursementReportTab'
 import AgedUpcomingPaymentsTab from '../components/payments/AgedUpcomingPaymentsTab';
 import MissingBillToReport from '../components/payments/MissingBillToReport';
 import { usePermissions } from '../hooks/usePermissions';
+import { useCanMarkPaid } from '../hooks/useCanMarkPaid';
 
 type TabType = 'dashboard' | 'aged-upcoming' | 'comparison' | 'discrepancies' | 'validation' | 'deal-reconciliation' | 'payment-reconciliation' | 'disbursements' | 'missing-billto';
 
 const PaymentDashboardPage: React.FC = () => {
+  const canMarkPaid = useCanMarkPaid();
   const navigate = useNavigate();
   const { hasPermission, loading: permissionsLoading } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -840,8 +842,8 @@ const PaymentDashboardPage: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Bulk Actions - only show for missing_dates filter */}
-                    {filters.dataQuality === 'missing_dates' && (
+                    {/* Bulk Actions - only show for missing_dates filter. "Mark as Historical" marks payments received, so it needs "Mark payments paid". */}
+                    {filters.dataQuality === 'missing_dates' && canMarkPaid && (
                       <div className="flex items-center gap-3">
                         {selectedPaymentIds.size > 0 && (
                           <span className="text-sm text-gray-600">
@@ -883,7 +885,7 @@ const PaymentDashboardPage: React.FC = () => {
                     payments={filteredPayments}
                     loading={loading}
                     onPaymentUpdate={handlePaymentUpdate}
-                    showSelection={filters.dataQuality === 'missing_dates'}
+                    showSelection={filters.dataQuality === 'missing_dates' && canMarkPaid}
                     selectedIds={selectedPaymentIds}
                     onToggleSelect={handleToggleSelect}
                     onSelectAll={handleSelectAll}

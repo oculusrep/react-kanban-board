@@ -8,6 +8,8 @@ import DatePickerInput from './DatePickerInput';
 import ArtyCommissionEmailModal from './ArtyCommissionEmailModal';
 import ArtySplitPayPanel, { ArtyDrawNetBoxes, useArtySplitState } from './ArtySplitPayPanel';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
+import PaidIndicator from './PaidIndicator';
 import { dealDocsGateReason, overrideMarkSplitPaid, payGate } from '../../lib/dealDocs';
 
 interface BrokerPaymentRowProps {
@@ -31,6 +33,7 @@ interface QBCommissionResult {
 
 const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, onUpdate, onOptimisticUpdate, dealId }) => {
   const { userRole } = useAuth();
+  const canMarkPaid = useCanMarkPaid();
   // Deal Docs gate: executed LOI + lease + commission agreement (GREEN) before a split is marked paid.
   const [docsBlock, setDocsBlock] = useState<{ status: string | null; summary: string } | null>(null);
   const [checkingDocs, setCheckingDocs] = useState(false);
@@ -415,7 +418,9 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
         </td>
         <td className="px-2 py-2 text-sm">
           {isArty ? (
-            <ArtyDrawNetBoxes state={artySplit.state} open={showArtySteps} onClick={() => setShowArtySteps((v) => !v)} />
+            <ArtyDrawNetBoxes state={artySplit.state} open={canMarkPaid && showArtySteps} onClick={() => { if (canMarkPaid) setShowArtySteps((v) => !v); }} />
+          ) : !canMarkPaid ? (
+            <PaidIndicator paid={localPaid} date={localPaidDate} />
           ) : (
           <div className="flex items-center space-x-2">
             <input
@@ -439,7 +444,7 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
           )}
         </td>
       </tr>
-      {isArty && showArtySteps && (
+      {isArty && canMarkPaid && showArtySteps && (
         <tr>
           <td colSpan={7} className="px-2 py-2" style={{ backgroundColor: '#F8FAFC' }}>
             <ArtySplitPayPanel

@@ -5,6 +5,7 @@ import { formatDateString } from '../../utils/dateUtils';
 import { supabase } from '../../lib/supabaseClient';
 import PaymentAmountOverrideModal from './PaymentAmountOverrideModal';
 import DatePickerInput from './DatePickerInput';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
 import WriteOffPaymentDialog, { ClosedPaidPrompt, closedPaidSuggestion, voidQboInvoice } from './WriteOffPaymentDialog';
 
 interface PaymentSummaryRowProps {
@@ -28,6 +29,7 @@ const PaymentSummaryRow: React.FC<PaymentSummaryRowProps> = ({
   onDeletePayment,
   onRefresh
 }) => {
+  const canMarkPaid = useCanMarkPaid();
   const [showMenu, setShowMenu] = useState(false);
   const [showOverrideModal, setShowOverrideModal] = useState(false);
   const [syncingToQB, setSyncingToQB] = useState(false);
@@ -246,14 +248,14 @@ const PaymentSummaryRow: React.FC<PaymentSummaryRowProps> = ({
 
       {/* Status - 2 cols */}
       <div className="col-span-2 flex items-center space-x-2">
-        <input
+        {canMarkPaid && <input
           type="checkbox"
           checked={payment.payment_received || false}
           disabled={!!writtenOffAt}
           title={writtenOffAt ? 'Written off — undo the write-off to mark it received' : undefined}
           onChange={(e) => handleReceivedChange(e.target.checked)}
           className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded flex-shrink-0 disabled:opacity-40"
-        />
+        />}
         {writtenOffAt ? (
           <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-gray-200 text-gray-700" title={writeOffReason || undefined}>
             Written off

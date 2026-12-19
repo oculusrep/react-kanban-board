@@ -5,6 +5,8 @@ import BrokerSplitEditor from '../BrokerSplitEditor';
 import PaymentDetails from './PaymentDetails';
 import PaymentCheckProcessing from './PaymentCheckProcessing';
 import DatePickerInput from './DatePickerInput';
+import PaidIndicator from './PaidIndicator';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
 import { usePaymentSplitValidation } from '../../hooks/usePaymentSplitValidation';
 import { usePaymentSplitCalculations } from '../../hooks/usePaymentSplitCalculations';
 import { usePaymentDisbursement } from '../../hooks/usePaymentDisbursement';
@@ -39,6 +41,7 @@ const PaymentDetailPanel: React.FC<PaymentDetailPanelProps> = ({
   onUpdatePaymentSplit,
   onRefresh
 }) => {
+  const canMarkPaid = useCanMarkPaid();
   const [paymentDetailsExpanded, setPaymentDetailsExpanded] = useState(false);
   const [syncingToQB, setSyncingToQB] = useState(false);
   const [deletingFromQB, setDeletingFromQB] = useState(false);
@@ -506,6 +509,9 @@ const PaymentDetailPanel: React.FC<PaymentDetailPanelProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-blue-200">
+                  {!canMarkPaid ? (
+                    <PaidIndicator paid={payment.referral_fee_paid} date={payment.referral_fee_paid_date} />
+                  ) : (<>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -525,6 +531,7 @@ const PaymentDetailPanel: React.FC<PaymentDetailPanelProps> = ({
                       />
                     </div>
                   )}
+                  </>)}
                 </div>
 
                 <p className="text-xs text-gray-500">
@@ -584,6 +591,9 @@ const PaymentDetailPanel: React.FC<PaymentDetailPanelProps> = ({
                     <div className="text-sm font-semibold text-purple-900">
                       ${(payment.referral_fee_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </div>
+                    {!canMarkPaid ? (
+                      <PaidIndicator paid={payment.referral_fee_paid} date={payment.referral_fee_paid_date} />
+                    ) : (
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="checkbox"
@@ -593,11 +603,12 @@ const PaymentDetailPanel: React.FC<PaymentDetailPanelProps> = ({
                       />
                       <span className="text-xs text-gray-600">Paid</span>
                     </label>
+                    )}
                   </div>
                 </div>
 
                 {/* Referral Paid Date Input */}
-                {payment.referral_fee_paid && (
+                {canMarkPaid && payment.referral_fee_paid && (
                   <div className="flex items-center gap-2 justify-end">
                     <span className="text-xs text-gray-600">Paid on:</span>
                     <DatePickerInput

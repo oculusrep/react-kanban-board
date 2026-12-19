@@ -4,6 +4,8 @@
 
 import React from 'react';
 import DatePickerInput from './DatePickerInput';
+import PaidIndicator from './PaidIndicator';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
 
 interface PaymentCheckProcessingProps {
   paymentReceived: boolean;
@@ -20,6 +22,7 @@ const PaymentCheckProcessing: React.FC<PaymentCheckProcessingProps> = ({
   invoiceDate,
   onUpdateField,
 }) => {
+  const canMarkPaid = useCanMarkPaid();
   const getLocalDateString = () => {
     const now = new Date();
     const year = now.getFullYear();
@@ -44,7 +47,13 @@ const PaymentCheckProcessing: React.FC<PaymentCheckProcessingProps> = ({
       </h4>
       <div className="bg-white rounded-lg border border-gray-200 px-4 py-2">
         <div className="flex items-center space-x-6 text-xs">
-          {/* Payment Received */}
+          {/* Payment Received (read-only without "Mark payments paid") */}
+          {!canMarkPaid ? (
+            <div className="flex items-center space-x-2">
+              <span className="text-gray-700 font-medium">Payment Received</span>
+              <PaidIndicator paid={paymentReceived} date={paymentReceivedDate} paidLabel="Received" unpaidLabel="Not received" />
+            </div>
+          ) : (
           <div className="flex items-center space-x-2">
             <input
               type="checkbox"
@@ -72,6 +81,7 @@ const PaymentCheckProcessing: React.FC<PaymentCheckProcessingProps> = ({
               />
             )}
           </div>
+          )}
 
           {/* Invoice Sent */}
           <div className="flex items-center space-x-2">

@@ -3,6 +3,8 @@ import { Payment, Deal, Client, Broker, PaymentSplit, CommissionSplit } from '..
 import { formatDateForInput, formatDateStringWithFallback } from '../../utils/dateUtils';
 import PaymentDisbursementModal from './PaymentDisbursementModal';
 import DatePickerInput from './DatePickerInput';
+import PaidIndicator from './PaidIndicator';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
 
 interface PaymentDetailsProps {
   payment: Payment;
@@ -27,6 +29,7 @@ const PaymentDetails: React.FC<PaymentDetailsProps> = ({
   onUpdateReferralPaid,
   onUpdatePaymentSplitPaid
 }) => {
+  const canMarkPaid = useCanMarkPaid();
   const [disbursementModalOpen, setDisbursementModalOpen] = useState(false);
   
   // Use the utility functions for consistent date handling
@@ -57,6 +60,7 @@ const PaymentDetails: React.FC<PaymentDetailsProps> = ({
     showDisplayValue: boolean = false
   ) => {
     const currentValue = payment[fieldName] as string | null;
+    const readOnly = fieldName === 'payment_received_date' && !canMarkPaid;
 
     return (
       <div className="space-y-1">
@@ -68,11 +72,17 @@ const PaymentDetails: React.FC<PaymentDetailsProps> = ({
             {formatDateStringWithFallback(currentValue)}
           </div>
         )}
-        <DatePickerInput
-          value={formatDateForInput(currentValue)}
-          onChange={(value) => onUpdatePayment({ [fieldName]: value || null })}
-          className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-        />
+        {readOnly ? (
+          <div className="px-2 py-2 text-sm text-gray-700">
+            {currentValue ? formatDateStringWithFallback(currentValue) : '—'}
+          </div>
+        ) : (
+          <DatePickerInput
+            value={formatDateForInput(currentValue)}
+            onChange={(value) => onUpdatePayment({ [fieldName]: value || null })}
+            className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          />
+        )}
       </div>
     );
   };
@@ -250,7 +260,9 @@ const PaymentDetails: React.FC<PaymentDetailsProps> = ({
         <div className="mt-6 p-4 border border-blue-200 rounded-lg bg-blue-50">
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-3">
-              <input
+              {!canMarkPaid ? (
+                <PaidIndicator paid={payment.payment_received} paidLabel="Received" unpaidLabel="Not received" />
+              ) : <input
                 type="checkbox"
                 id={`payment-received-${payment.id}`}
                 checked={payment.payment_received || false}
@@ -267,7 +279,7 @@ const PaymentDetails: React.FC<PaymentDetailsProps> = ({
                   }
                 }}
                 className="h-5 w-5 text-blue-600 rounded border-2 border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
+              />}
               <div>
                 <label 
                   htmlFor={`payment-received-${payment.id}`}

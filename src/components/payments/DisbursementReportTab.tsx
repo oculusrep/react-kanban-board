@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { DealDocsGateError, markSplitPaidGated } from '../../lib/dealDocs';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
 import {
   DisbursementRow,
   DisbursementFilters,
@@ -72,6 +73,7 @@ const deleteQBCommissionEntry = async (paymentSplitId: string): Promise<QBCommis
 };
 
 const DisbursementReportTab: React.FC = () => {
+  const canMarkPaid = useCanMarkPaid();
   const { userRole } = useAuth();
   const [disbursements, setDisbursements] = useState<DisbursementRow[]>([]);
   const [filteredDisbursements, setFilteredDisbursements] = useState<DisbursementRow[]>([]);
@@ -877,13 +879,17 @@ const DisbursementReportTab: React.FC = () => {
                       {formatDate(disbursement.estimated_payment_date)}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="date"
-                        value={disbursement.paid_date || ''}
-                        onChange={(e) => handlePaidDateChange(disbursement, e.target.value || null)}
-                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        title="Edit paid date"
-                      />
+                      {canMarkPaid ? (
+                        <input
+                          type="date"
+                          value={disbursement.paid_date || ''}
+                          onChange={(e) => handlePaidDateChange(disbursement, e.target.value || null)}
+                          className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                          title="Edit paid date"
+                        />
+                      ) : (
+                        formatDate(disbursement.paid_date)
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-center">
                       {disbursement.payment_received ? (
@@ -893,17 +899,17 @@ const DisbursementReportTab: React.FC = () => {
                       )}
                     </td>
                     <td
-                      className="px-4 py-3 whitespace-nowrap text-center cursor-pointer hover:bg-gray-100"
+                      className={`px-4 py-3 whitespace-nowrap text-center ${canMarkPaid ? 'cursor-pointer hover:bg-gray-100' : ''}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        toggleDisbursementPaid(disbursement);
+                        if (canMarkPaid) toggleDisbursementPaid(disbursement);
                       }}
-                      title="Click to toggle paid status"
+                      title={canMarkPaid ? 'Click to toggle paid status' : 'Only an admin can change paid status'}
                     >
                       {disbursement.disbursement_paid ? (
-                        <CheckCircleIcon className="h-5 w-5 text-green-500 mx-auto" title="Disbursement Paid (click to mark unpaid)" />
+                        <CheckCircleIcon className="h-5 w-5 text-green-500 mx-auto" title={canMarkPaid ? 'Disbursement Paid (click to mark unpaid)' : 'Disbursement Paid'} />
                       ) : (
-                        <XCircleIcon className="h-5 w-5 text-orange-500 mx-auto" title="Disbursement Unpaid (click to mark paid)" />
+                        <XCircleIcon className="h-5 w-5 text-orange-500 mx-auto" title={canMarkPaid ? 'Disbursement Unpaid (click to mark paid)' : 'Disbursement Unpaid'} />
                       )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-center">

@@ -25,6 +25,9 @@ interface QBReferralResult {
   error?: string;
 }
 
+import PaidIndicator from './PaidIndicator';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
+
 const ReferralFeeRow: React.FC<ReferralFeeRowProps> = ({
   paymentId,
   payeeName,
@@ -34,6 +37,7 @@ const ReferralFeeRow: React.FC<ReferralFeeRowProps> = ({
   onUpdate,
   onOptimisticUpdate,
 }) => {
+  const canMarkPaid = useCanMarkPaid();
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
@@ -193,6 +197,9 @@ const ReferralFeeRow: React.FC<ReferralFeeRowProps> = ({
             </div>
           </div>
         </div>
+        {!canMarkPaid ? (
+          <div className="ml-6"><PaidIndicator paid={localPaid} date={localPaidDate} /></div>
+        ) : (
         <div className="ml-6 flex items-center space-x-2">
           <input
             type="checkbox"
@@ -216,6 +223,7 @@ const ReferralFeeRow: React.FC<ReferralFeeRowProps> = ({
             </span>
           ) : null}
         </div>
+        )}
       </div>
     </div>
   );

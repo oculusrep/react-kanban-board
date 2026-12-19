@@ -46,6 +46,7 @@ export interface RolePermissions {
   can_view_financials?: boolean;
   can_edit_financials?: boolean;
   can_manage_payments?: boolean;
+  can_mark_payments_paid?: boolean; // enforced in DB: payment_paid_permission_guard triggers
 
   // Reporting & Analytics
   can_view_reports?: boolean;
@@ -163,6 +164,7 @@ export type PermissionCategory =
   | 'assignment_management'
   | 'site_submit_management'
   | 'financial_access'
+  | 'commission_invoicing'
   | 'reporting'
   | 'tab_visibility'
   | 'system_admin'
@@ -366,6 +368,15 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     label: 'Manage Payments',
     description: 'Access payment dashboard and manage payments',
     category: 'financial_access',
+    defaultValue: false,
+  },
+
+  // Commission / Invoicing
+  {
+    key: 'can_mark_payments_paid',
+    label: 'Mark payments paid',
+    description: 'Check or uncheck paid / received and set paid dates on payments, broker splits and referral fees. Without it, paid status is read-only. Enforced in the database.',
+    category: 'commission_invoicing',
     defaultValue: false,
   },
 
@@ -908,6 +919,10 @@ export const PERMISSION_CATEGORIES: Record<PermissionCategory, { label: string; 
   financial_access: {
     label: 'Financial Access',
     description: 'Permissions for viewing and managing financial data',
+  },
+  commission_invoicing: {
+    label: 'Commission / Invoicing',
+    description: 'Commission, payment and invoicing controls',
   },
   reporting: {
     label: 'Reporting & Analytics',

@@ -1,5 +1,6 @@
 import React from 'react';
 import { formatCurrency } from '../../utils/formatters';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
 
 interface DisbursementCheckItemProps {
   payeeName: string;
@@ -16,8 +17,10 @@ const DisbursementCheckItem: React.FC<DisbursementCheckItemProps> = ({
   onTogglePaid,
   disabled = false
 }) => {
+  // Without "Mark payments paid" the item is a read-only status row, not a toggle.
+  const readOnly = !useCanMarkPaid();
   const handleToggle = () => {
-    if (!disabled) {
+    if (!disabled && !readOnly) {
       onTogglePaid(!paid);
     }
   };
@@ -25,7 +28,7 @@ const DisbursementCheckItem: React.FC<DisbursementCheckItemProps> = ({
   return (
     <div 
       className={`
-        flex items-center justify-between p-4 rounded-lg border-2 transition-all duration-200 cursor-pointer
+        flex items-center justify-between p-4 rounded-lg border-2 transition-all duration-200 ${readOnly ? 'cursor-default' : 'cursor-pointer'}
         ${paid 
           ? 'bg-green-50 border-green-200 hover:border-green-300' 
           : 'bg-white border-gray-200 hover:border-gray-300'
@@ -33,19 +36,31 @@ const DisbursementCheckItem: React.FC<DisbursementCheckItemProps> = ({
         ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:shadow-sm'}
       `}
       onClick={handleToggle}
-      role="button"
-      tabIndex={0}
+      role={readOnly ? undefined : 'button'}
+      tabIndex={readOnly ? undefined : 0}
+      title={readOnly ? 'Only an admin can change paid status' : undefined}
       onKeyDown={(e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
+        if ((e.key === 'Enter' || e.key === ' ') && !disabled && !readOnly) {
           e.preventDefault();
           handleToggle();
         }
       }}
-      aria-label={`${paid ? 'Mark as unpaid' : 'Mark as paid'} - ${payeeName} - ${formatCurrency(amount)}`}
+      aria-label={readOnly ? `${paid ? 'Paid' : 'Unpaid'} - ${payeeName} - ${formatCurrency(amount)}` : `${paid ? 'Mark as unpaid' : 'Mark as paid'} - ${payeeName} - ${formatCurrency(amount)}`}
     >
       {/* Left side - Checkbox and payee info */}
       <div className="flex items-center space-x-3 flex-1 min-w-0">
-        {/* Custom Checkbox */}
+        {/* Custom Checkbox (editable) or a plain checkmark (read-only) */}
+        {readOnly ? (
+          <div className="flex-shrink-0 w-6 h-6 flex items-center justify-center" style={{ color: paid ? '#002147' : '#8FA9C8' }}>
+            {paid ? (
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+              </svg>
+            ) : (
+              <span className="inline-block w-3 h-3 rounded-full border" style={{ borderColor: '#8FA9C8' }} />
+            )}
+          </div>
+        ) : (
         <div className={`
           flex-shrink-0 w-6 h-6 rounded-md border-2 flex items-center justify-center transition-all duration-200
           ${paid 
@@ -59,6 +74,7 @@ const DisbursementCheckItem: React.FC<DisbursementCheckItemProps> = ({
             </svg>
           )}
         </div>
+        )}
 
         {/* Payee Information */}
         <div className="flex-1 min-w-0">

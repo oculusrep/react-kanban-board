@@ -81,7 +81,7 @@ Every box below ends up enforced in DB or edge. **Bold** = UI-only today, needs 
 | Map | Starbucks layer · 7-Eleven layer · Municipal layer · **Traffic counts (view)** · **Traffic live fetch** · **Base layers (properties, restaurants, demographics, merchants, comps)** · **Manage custom layers** · **Verify restaurant pins** · Edit Starbucks target areas | RLS on traffic segment tables; `streetlight` fn checks flag; layer tables gated by flag; `map_layer*` writes and `restaurant_location` UPDATE gated |
 | Site Submits | **See all (vs mine)** · Site Story view · Site Story run · **Market research view** · Market research run · Market research approve | `restricted_visible_site_submit_ids()` reads flag; `research_thread*` SELECT gated by view flag |
 | Deals | **Master Pipeline** · **Tasks** · **Tours** · **Assignments** | Page flags become RLS on `task`, `tour*`, `assignment`. Create/edit stay role + deal scope (decision 4) |
-| Commission / Invoicing | **View commission & payments** · **Edit commission & payments** · **Payments dashboard** · QuickBooks · Finance Hub / CFO / Budget · Arty draw · **Mike-is-owed / referral-fee reports** | `payment`, `payment_split`, `commission_split` policies add the view/edit flags; QB and CFO edge fns switch from `ovis_role==='admin'` to the flag |
+| Commission / Invoicing | **View commission & payments** · **Edit commission & payments** · Mark payments paid (built, section 6) · **Payments dashboard** · QuickBooks · Finance Hub / CFO / Budget · Arty draw · **Mike-is-owed / referral-fee reports** | `payment`, `payment_split`, `commission_split` policies add the view/edit flags; QB and CFO edge fns switch from `ovis_role==='admin'` to the flag |
 | Email | (Gmail scope above) · **Client portal** · **Portal settings** | Portal settings tables and `send-portal-*` gated |
 | Intel / Research | Municipal import · **Hunter AI** · **Prospecting** · **Site analysis** | `hunter_*` RLS + `hunter-trigger-run` caller check; `prospecting_*` RLS; site analysis RPC checks flag |
 | Reports | **Pipeline** · **Financial** · **Admin** (3 boxes, mapping below) | Each group's reports read through a view or RPC that checks the group flag. Financial reports also need Commission view, enforced on `payment`, `payment_split`, `commission_split` |
@@ -145,3 +145,29 @@ their real RLS:
   commission columns as null unless the caller holds Commission view.
 - **Team-member picker:** part of the User Management build, admin only. It edits `deal_team_user`
   (admin-only writes are already enforced by its RLS policy).
+
+## 6. Built: "Mark payments paid" (2026-12-19)
+
+First Commission / Invoicing checkbox built ahead of the rest of the redesign, because paid status is
+admin-only by policy and the database did not enforce it.
+
+| | |
+|---|---|
+| Key | `can_mark_payments_paid` (category `commission_invoicing`, label "Commission / Invoicing") |
+| Defaults | `admin` true; every other role false (`broker_full`, `broker_lite`, `va`, `testing`, `coach`, `client`, `family_viewer`). A per-user override grants it; only an admin can set one (`zz_user_privilege_guard`) |
+| Resolver | `public.can_mark_payments_paid()` = `is_admin() OR current_user_has_permission('can_mark_payments_paid')` (admin short-circuit, decision 1) |
+| DB enforcement | BEFORE INSERT/UPDATE triggers `payment_paid_permission_guard` and `payment_split_paid_permission_guard` refuse (`42501`, "Only an admin can mark payments paid") any change to the guarded columns, or an insert that arrives already paid, unless the caller holds the permission. Service-role / cron / direct SQL (no `auth.uid()`) is not affected |
+| Guarded columns | `payment`: `payment_received`, `payment_received_date`, `referral_fee_paid`, `referral_fee_paid_date`, `sf_broker_paid_greg`, `sf_broker_paid_mike`. `payment_split`: `paid`, `paid_date` |
+| Unchanged | Read access, and every other column a role could already edit (e.g. estimated dates, planned pay date, amounts, invoice #) |
+| UI | `useCanMarkPaid()` (calls the resolver once per user, falls back to admin-only). Without it, every paid / received checkbox, paid-date picker, disbursement toggle, "Received" button and the "Mark as Historical" bulk action becomes a read-only `PaidIndicator` (checkmark + date) or is hidden. Shows as a checkbox in the role and user permission editors |
+| Migration | `20261219005702_mark_payments_paid_permission.sql` |
+
+Why a trigger, not a policy: RLS policies are row-level and cannot compare OLD and NEW per column, so
+"may edit the row but not these columns" needs a trigger (same pattern as `payment_write_off_guard`).
+
+Known gaps, not fixed here:
+- `regenerate_payment_splits_for_deal()` deletes and re-inserts a deal's splits (as unpaid), so a role
+  that may call it can wipe paid status by regenerating. Deleting a paid split is not guarded.
+- Migration `20261201135239_deal_docs_pay_gate_trigger.sql` (Deal Docs pay gate and
+  `mark_split_paid_with_override`) is in the repo but not applied to production, while the UI and
+  `process-arty-commission` call `mark_split_paid_with_override` when a deal is not GREEN.

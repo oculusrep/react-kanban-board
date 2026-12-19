@@ -3,12 +3,15 @@ import { supabase } from '../../lib/supabaseClient';
 import { PaymentDashboardRow } from '../../types/payment-dashboard';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import DatePickerInput from './DatePickerInput';
+import PaidIndicator from './PaidIndicator';
+import { useCanMarkPaid } from '../../hooks/useCanMarkPaid';
 
 interface AgedUpcomingPaymentsTabProps {
   onPaymentUpdate: () => void;
 }
 
 const AgedUpcomingPaymentsTab: React.FC<AgedUpcomingPaymentsTabProps> = ({ onPaymentUpdate }) => {
+  const canMarkPaid = useCanMarkPaid();
   const [payments, setPayments] = useState<PaymentDashboardRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [pinnedPaymentIds, setPinnedPaymentIds] = useState<Set<string>>(new Set());
@@ -318,6 +321,9 @@ const AgedUpcomingPaymentsTab: React.FC<AgedUpcomingPaymentsTabProps> = ({ onPay
                   )}
                 </td>
                 <td className="px-4 py-3 text-center">
+                  {!canMarkPaid ? (
+                    <PaidIndicator paid={payment.payment_received} paidLabel="Received" unpaidLabel="Not received" />
+                  ) : (
                   <button
                     onClick={() => handleMarkReceived(payment.payment_id)}
                     className="inline-flex items-center px-2.5 py-1.5 text-xs font-medium text-green-700 bg-green-100 rounded hover:bg-green-200 transition-colors"
@@ -327,6 +333,7 @@ const AgedUpcomingPaymentsTab: React.FC<AgedUpcomingPaymentsTabProps> = ({ onPay
                     </svg>
                     Received
                   </button>
+                  )}
                 </td>
               </tr>
             );
