@@ -309,3 +309,19 @@ comm -23 /tmp/remote_only_names.txt /tmp/local_names.txt
 - [MARKET_RESEARCH_DISCOVERY_SOURCE.md](MARKET_RESEARCH_DISCOVERY_SOURCE.md) — the 2026-09-01 migrations applied via the fallback
 - Worktrees sharing this production database: `feature/starbucks-deal-board`, `feature/starbucks-loi-tool`, `fix/sbux-atlas-logos-toggle`, `feature/sweep-rerun-gaps`, `worktree-pin-unit-count`
 - A Supabase branch/sandbox environment would remove the shared-prod-DB root cause entirely; currently unstarted.
+
+## Recorded-vs-present audit, 2026-12-19
+
+Checked every table, added column and function created by a migration file on `main` (762 objects
+in migrations recorded in `schema_migrations`), net of later drops and renames in the files, against
+the live schema. **No migration is recorded but missing.**
+
+- `deal.cash_plan_status` / `cash_plan_set_at` / `cash_plan_review_note` (`20261206180928`) are absent
+  on purpose: `20261210094136_deal_cash_plan_owner_only` moved them to `public.deal_cash_plan` and
+  dropped them. Do not re-apply `20261206180928`.
+- `calculate_payment_fields` and `update_payment_splits_on_agci_change` (`20251023162000`, `…162100`)
+  are absent because `20251023163000`, `20251023163100` and `20251024000000_restore_payment_triggers`
+  replaced them with `calculate_payment_agci` and `update_broker_splits_on_agci_change`, both live.
+- `hunter_lead.last_contacted_at` lives on as `target.last_contacted_at` after the table rename.
+
+The audit is name-level only (it doesn't compare column types, policies or function bodies).
