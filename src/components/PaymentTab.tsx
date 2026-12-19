@@ -267,8 +267,22 @@ const PaymentTab: React.FC<PaymentTabProps> = ({ deal, onDealUpdate }) => {
     }
   };
 
+  // Regenerating deletes and re-creates every split, so the database refuses it once anything on
+  // the deal is paid, received or disbursed (migration 20261219010859, admin included). Ask first
+  // so the user gets the reason instead of a failed delete.
+  const regenBlockedMessage = (reasons: string[]) =>
+    `Can't regenerate payment splits on this deal: ${reasons.join('; ')}. ` +
+    'Regenerating would erase paid history. Edit split amounts directly instead, or have an admin unmark the paid items first.';
+
   const regeneratePaymentSplits = async () => {
     if (!deal.id) return;
+
+    const { data: blockers, error: blockErr } = await supabase.rpc('deal_split_regen_blockers', { p_deal_id: deal.id });
+    if (!blockErr && Array.isArray(blockers) && blockers.length > 0) {
+      setError(regenBlockedMessage(blockers as string[]));
+      showToast("Splits can't be regenerated: something on this deal is already paid", { type: 'error' });
+      return;
+    }
 
     // Show confirmation dialog instead of window.confirm
     setShowRegenerateConfirm(true);
@@ -299,6 +313,11 @@ const PaymentTab: React.FC<PaymentTabProps> = ({ deal, onDealUpdate }) => {
 
       if (deleteError) {
         console.error('❌ Error deleting old payment splits:', deleteError);
+        if (deleteError.message?.includes('SPLITS_LOCKED')) {
+          // Database guard: nothing was deleted. Show its reason as-is.
+          setError(deleteError.message.replace(/^SPLITS_LOCKED:\s*/, ''));
+          return;
+        }
         throw deleteError;
       }
 

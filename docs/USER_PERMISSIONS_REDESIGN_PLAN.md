@@ -168,6 +168,10 @@ Why a trigger, not a policy: RLS policies are row-level and cannot compare OLD a
 Known gaps, not fixed here:
 - `regenerate_payment_splits_for_deal()` deletes and re-inserts a deal's splits (as unpaid), so a role
   that may call it can wipe paid status by regenerating. Deleting a paid split is not guarded.
+  **Fix written (not applied):** migration `20261219010859_payment_split_regen_guard.sql`, branch
+  `claude/split-regen-guard-pay-gate` — regenerate refused for everyone once anything on the deal is paid,
+  received or disbursed; enforced by a BEFORE DELETE guard on `payment_split`; Payments tab shows the reason.
+  Still open: deleting a whole received payment is allowed (its splits cascade away).
 - Migration `20261201135239_deal_docs_pay_gate_trigger.sql` (Deal Docs pay gate and
   `mark_split_paid_with_override`) is in the repo but not applied to production, while the UI and
   `process-arty-commission` call `mark_split_paid_with_override` when a deal is not GREEN.
