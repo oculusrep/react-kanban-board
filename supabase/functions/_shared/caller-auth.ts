@@ -19,7 +19,7 @@
  *   internal_user  — a JWT whose OVIS user passes public.is_internal_user(),
  *                    checked AS that user, so the database's own definition of
  *                    "internal" is the only one (admin, broker_full, broker_lite,
- *                    va). Coach and portal logins fail it.
+ *                    va). Portal logins fail it.
  *
  * Anything else gets 401 (no/invalid credential) or 403 (valid, not allowed).
  */

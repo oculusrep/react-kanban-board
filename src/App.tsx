@@ -10,13 +10,11 @@ import { QuickNoteLauncher } from "./components/quickNote/QuickNoteLauncher";
 import { KnowledgeCaptureLauncher } from "./components/knowledgeCapture/KnowledgeCaptureLauncher";
 import AdminRoute from "./components/AdminRoute";
 import { BrokerLiteRoute, SiteSubmitDetailRoute } from "./components/BrokerLiteRoute";
-import CoachRoute from "./components/CoachRoute";
 import { PermissionRoute, homePathFor } from "./components/RouteGuards";
 import GmailRoute from "./components/GmailRoute";
 import MunicipalRoute from "./components/MunicipalRoute";
 import MapLayersRoute from "./components/MapLayersRoute";
 import PortalRoute from "./components/PortalRoute";
-import CoachNavbar from "./components/CoachNavbar";
 import PortalLayout from "./components/portal/PortalLayout";
 import PortalContentWrapper from "./pages/portal/PortalContentWrapper";
 import PortalLoginPage from "./pages/portal/PortalLoginPage";
@@ -121,18 +119,14 @@ import OAuthConsentPage from "./pages/OAuthConsentPage";
 
 function ProtectedLayout() {
   const location = useLocation();
-  const { userRole } = useAuth();
   const searchParams = new URLSearchParams(location.search);
   const isEmbedded = searchParams.get('embedded') === 'true';
 
-  // Coach users get a simplified navbar
-  const NavbarComponent = userRole === 'coach' ? CoachNavbar : Navbar;
-
   return (
     <ProtectedRoute>
-      {!isEmbedded && <NavbarComponent />}
+      {!isEmbedded && <Navbar />}
       {!isEmbedded && <QuickNoteLauncher />}
-      {/* Knowledge Capture gates itself to internal users (coach shares this layout). */}
+      {/* Knowledge Capture gates itself to internal users. */}
       {!isEmbedded && <KnowledgeCaptureLauncher />}
     </ProtectedRoute>
   );
@@ -141,7 +135,7 @@ function ProtectedLayout() {
 // Smart redirect based on user role
 function RoleBasedRedirect() {
   const { userRole } = useAuth();
-  // Coach → coach dashboard; VA (Noree) → task queue (decision 2026-10-12, item 7); everyone else → map.
+  // VA (Noree) → task queue (decision 2026-10-12, item 7); everyone else → map.
   return <Navigate to={homePathFor(userRole)} replace />;
 }
 
@@ -175,67 +169,66 @@ function App() {
 
         <Route path="/" element={<ProtectedLayout />}>
           <Route index element={<RoleBasedRedirect />} />
-          {/* Coach-only route */}
-          <Route path="coach-dashboard" element={<PermissionRoute roles={['coach', 'va', 'broker_full']}><CoachDashboardPage /></PermissionRoute>} />
-          {/* All routes below are blocked for coach users */}
-          <Route path="master-pipeline" element={<CoachRoute><BrokerLiteRoute permission="can_view_master_pipeline"><KanbanBoard /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="starbucks-board" element={<CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><StarbucksDealBoardPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="triage" element={<CoachRoute><PermissionRoute roles={['va']}><TriagePage /></PermissionRoute></CoachRoute>} />
-          <Route path="deal-docs" element={<CoachRoute><DealDocsPage /></CoachRoute>} />
-          <Route path="tasks" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TasksDashboardPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="tasks/all" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TasksPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="tasks/queue" element={<CoachRoute><BrokerLiteRoute permission="can_view_tasks"><TaskQueuePage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="listings/review" element={<PermissionRoute permissions={['can_view_nnn_listings']}><CoachRoute><ListingReviewPage /></CoachRoute></PermissionRoute>} />
+          {/* Coach Dashboard (scorecard): VA and broker_full; admin via PermissionRoute */}
+          <Route path="coach-dashboard" element={<PermissionRoute roles={['va', 'broker_full']}><CoachDashboardPage /></PermissionRoute>} />
+          <Route path="master-pipeline" element={<BrokerLiteRoute permission="can_view_master_pipeline"><KanbanBoard /></BrokerLiteRoute>} />
+          <Route path="starbucks-board" element={<BrokerLiteRoute permission="can_view_site_submits"><StarbucksDealBoardPage /></BrokerLiteRoute>} />
+          <Route path="triage" element={<PermissionRoute roles={['va']}><TriagePage /></PermissionRoute>} />
+          <Route path="deal-docs" element={<DealDocsPage />} />
+          <Route path="tasks" element={<BrokerLiteRoute permission="can_view_tasks"><TasksDashboardPage /></BrokerLiteRoute>} />
+          <Route path="tasks/all" element={<BrokerLiteRoute permission="can_view_tasks"><TasksPage /></BrokerLiteRoute>} />
+          <Route path="tasks/queue" element={<BrokerLiteRoute permission="can_view_tasks"><TaskQueuePage /></BrokerLiteRoute>} />
+          <Route path="listings/review" element={<PermissionRoute permissions={['can_view_nnn_listings']}><ListingReviewPage /></PermissionRoute>} />
           {/* OAuth 2.1 consent (Supabase Auth OAuth server → OVIS MCP connector). Login form shows in place when signed out. */}
-          <Route path="oauth/consent" element={<CoachRoute><OAuthConsentPage /></CoachRoute>} />
-          <Route path="settings/time-blocks" element={<CoachRoute><BlockTemplateSettingsPage /></CoachRoute>} />
-          <Route path="settings/calendars" element={<CoachRoute><CalendarSettingsPage /></CoachRoute>} />
-          <Route path="payments" element={<CoachRoute><PermissionRoute permissions={['can_access_payments_dashboard']}><PaymentDashboardPage /></PermissionRoute></CoachRoute>} />
-          <Route path="deal/new" element={<CoachRoute><DealDetailsPage /></CoachRoute>} />
-          <Route path="deal/:dealId" element={<CoachRoute><DealDetailsPage /></CoachRoute>} />
-          <Route path="tours" element={<CoachRoute><BrokerLiteRoute permission="can_view_tours"><ToursListPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="tours/:tourId" element={<CoachRoute><BrokerLiteRoute permission="can_view_tours"><TourDetailPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="tours/:tourId/map" element={<CoachRoute><BrokerLiteRoute permission="can_view_tours"><TourMapPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="assignment/new" element={<CoachRoute><BrokerLiteRoute permission="can_view_assignments"><AssignmentDetailsPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="assignment/:assignmentId" element={<CoachRoute><BrokerLiteRoute permission="can_view_assignments"><AssignmentDetailsPage /></BrokerLiteRoute></CoachRoute>} />
-          <Route path="property/new" element={<CoachRoute><NewPropertyPage /></CoachRoute>} />
-          <Route path="property/:propertyId" element={<CoachRoute><PropertyDetailsPage /></CoachRoute>} />
-          <Route path="advanced-property-search" element={<CoachRoute><AdvancedPropertySearchPage /></CoachRoute>} />
-          <Route path="contact/:contactId" element={<CoachRoute><ContactDetailsPage /></CoachRoute>} />
-          <Route path="client/:clientId" element={<CoachRoute><ClientDetailsPage /></CoachRoute>} />
-          <Route path="site-submit/:siteSubmitId" element={<CoachRoute><SiteSubmitDetailRoute><SiteSubmitDetailsPage /></SiteSubmitDetailRoute></CoachRoute>} />
-          <Route path="search-test" element={<CoachRoute><AdminRoute><SearchTestPage /></AdminRoute></CoachRoute>} />
-          <Route path="search-debug" element={<CoachRoute><AdminRoute><SearchDebugPage /></AdminRoute></CoachRoute>} />
-          <Route path="notes-debug" element={<PermissionRoute permissions={['can_view_notes']}><CoachRoute><NotesDebugPage /></CoachRoute></PermissionRoute>} />
-          <Route path="mapping" element={<CoachRoute><MappingWorkspace /></CoachRoute>} />
-          <Route path="site-analysis" element={<CoachRoute><PermissionRoute permissions={['can_view_site_analysis']}><SiteAnalysisPage /></PermissionRoute></CoachRoute>} />
-          <Route path="mapping-old" element={<CoachRoute><AdminRoute><MappingPage /></AdminRoute></CoachRoute>} />
-          <Route path="reports" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><ReportsPage /></CoachRoute></PermissionRoute>} />
-          <Route path="reports/deal-reconciliation" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_deal_reconciliation']}><DealReconciliationPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/payment-reconciliation" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_payment_reconciliation']}><PaymentReconciliationPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/deal-compare" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_deal_compare']}><DealCompareReportPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/deal-compare-salesforce" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_deal_compare_salesforce']}><DealCompareToSalesforceReportPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/property-data-quality" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_property_data_quality']}><PropertyDataQualityReportPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/assignments" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_assignments_report']}><BrokerLiteRoute permission="can_view_assignments"><AssignmentsReportPage /></BrokerLiteRoute></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/site-submit-dashboard" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_site_submit_dashboard']}><BrokerLiteRoute permission="can_view_site_submits"><SiteSubmitDashboardPage /></BrokerLiteRoute></PermissionRoute></CoachRoute></PermissionRoute>} />
+          <Route path="oauth/consent" element={<OAuthConsentPage />} />
+          <Route path="settings/time-blocks" element={<BlockTemplateSettingsPage />} />
+          <Route path="settings/calendars" element={<CalendarSettingsPage />} />
+          <Route path="payments" element={<PermissionRoute permissions={['can_access_payments_dashboard']}><PaymentDashboardPage /></PermissionRoute>} />
+          <Route path="deal/new" element={<DealDetailsPage />} />
+          <Route path="deal/:dealId" element={<DealDetailsPage />} />
+          <Route path="tours" element={<BrokerLiteRoute permission="can_view_tours"><ToursListPage /></BrokerLiteRoute>} />
+          <Route path="tours/:tourId" element={<BrokerLiteRoute permission="can_view_tours"><TourDetailPage /></BrokerLiteRoute>} />
+          <Route path="tours/:tourId/map" element={<BrokerLiteRoute permission="can_view_tours"><TourMapPage /></BrokerLiteRoute>} />
+          <Route path="assignment/new" element={<BrokerLiteRoute permission="can_view_assignments"><AssignmentDetailsPage /></BrokerLiteRoute>} />
+          <Route path="assignment/:assignmentId" element={<BrokerLiteRoute permission="can_view_assignments"><AssignmentDetailsPage /></BrokerLiteRoute>} />
+          <Route path="property/new" element={<NewPropertyPage />} />
+          <Route path="property/:propertyId" element={<PropertyDetailsPage />} />
+          <Route path="advanced-property-search" element={<AdvancedPropertySearchPage />} />
+          <Route path="contact/:contactId" element={<ContactDetailsPage />} />
+          <Route path="client/:clientId" element={<ClientDetailsPage />} />
+          <Route path="site-submit/:siteSubmitId" element={<SiteSubmitDetailRoute><SiteSubmitDetailsPage /></SiteSubmitDetailRoute>} />
+          <Route path="search-test" element={<AdminRoute><SearchTestPage /></AdminRoute>} />
+          <Route path="search-debug" element={<AdminRoute><SearchDebugPage /></AdminRoute>} />
+          <Route path="notes-debug" element={<PermissionRoute permissions={['can_view_notes']}><NotesDebugPage /></PermissionRoute>} />
+          <Route path="mapping" element={<MappingWorkspace />} />
+          <Route path="site-analysis" element={<PermissionRoute permissions={['can_view_site_analysis']}><SiteAnalysisPage /></PermissionRoute>} />
+          <Route path="mapping-old" element={<AdminRoute><MappingPage /></AdminRoute>} />
+          <Route path="reports" element={<PermissionRoute permissions={['can_view_reports']}><ReportsPage /></PermissionRoute>} />
+          <Route path="reports/deal-reconciliation" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_deal_reconciliation']}><DealReconciliationPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/payment-reconciliation" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_payment_reconciliation']}><PaymentReconciliationPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/deal-compare" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_deal_compare']}><DealCompareReportPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/deal-compare-salesforce" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_deal_compare_salesforce']}><DealCompareToSalesforceReportPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/property-data-quality" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_property_data_quality']}><PropertyDataQualityReportPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/assignments" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_assignments_report']}><BrokerLiteRoute permission="can_view_assignments"><AssignmentsReportPage /></BrokerLiteRoute></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/site-submit-dashboard" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_site_submit_dashboard']}><BrokerLiteRoute permission="can_view_site_submits"><SiteSubmitDashboardPage /></BrokerLiteRoute></PermissionRoute></PermissionRoute>} />
           <Route path="reports/dropbox-sync-admin" element={<PermissionRoute permissions={['can_view_reports']}><AdminRoute><DropboxSyncAdminPage /></AdminRoute></PermissionRoute>} />
-          <Route path="reports/rob-report" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_rob_report']}><RobReportPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/rob-report-2025" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute roles={['va', 'broker_full']} permissions={['can_view_rob_report']}><RobReport2025Page /></PermissionRoute></CoachRoute></PermissionRoute>} />
+          <Route path="reports/rob-report" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_rob_report']}><RobReportPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/rob-report-2025" element={<AdminRoute><RobReport2025Page /></AdminRoute>} />
           <Route path="reports/goals" element={<PermissionRoute permissions={['can_view_reports']}><AdminRoute><GoalManagementPage /></AdminRoute></PermissionRoute>} />
-          <Route path="reports/goal-dashboard" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_goal_dashboard']}><GoalDashboardPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/cashflow-dashboard" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><CashflowDashboardPage /></CoachRoute></PermissionRoute>} />
-          <Route path="reports/arty-draw" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_arty_draw_report']}><ArtyDrawReportPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/arty-statement" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_arty_draw_report']}><ArtyStatementPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/mike-is-owed" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_mike_is_owed_report']}><MikeIsOwedReportPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/unpaid-referral-fees" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_unpaid_referral_fees_report']}><UnpaidReferralFeesReportPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/starbucks-target-areas" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><StarbucksTargetAreasReportPage /></CoachRoute></PermissionRoute>} />
-          <Route path="reports/starbucks-pipeline" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><StarbucksPipelineReportPage /></BrokerLiteRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/starbucks-packages" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><BrokerLiteRoute permission="can_view_site_submits"><PackagesDashboardPage /></BrokerLiteRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/velocity-analytics" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_velocity_analytics']}><VelocityAnalyticsPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/historical-velocity" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_velocity_analytics']}><HistoricalVelocityPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
-          <Route path="reports/prospecting-scorecard" element={<PermissionRoute permissions={['can_view_reports']}><CoachRoute><PermissionRoute permissions={['can_view_prospecting_scorecard']}><ProspectingScorecardPage /></PermissionRoute></CoachRoute></PermissionRoute>} />
+          <Route path="reports/goal-dashboard" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_goal_dashboard']}><GoalDashboardPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/cashflow-dashboard" element={<PermissionRoute permissions={['can_view_reports']}><CashflowDashboardPage /></PermissionRoute>} />
+          <Route path="reports/arty-draw" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_arty_draw_report']}><ArtyDrawReportPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/arty-statement" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_arty_draw_report']}><ArtyStatementPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/mike-is-owed" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_mike_is_owed_report']}><MikeIsOwedReportPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/unpaid-referral-fees" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_unpaid_referral_fees_report']}><UnpaidReferralFeesReportPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/starbucks-target-areas" element={<PermissionRoute permissions={['can_view_reports']}><StarbucksTargetAreasReportPage /></PermissionRoute>} />
+          <Route path="reports/starbucks-pipeline" element={<PermissionRoute permissions={['can_view_reports']}><BrokerLiteRoute permission="can_view_site_submits"><StarbucksPipelineReportPage /></BrokerLiteRoute></PermissionRoute>} />
+          <Route path="reports/starbucks-packages" element={<PermissionRoute permissions={['can_view_reports']}><BrokerLiteRoute permission="can_view_site_submits"><PackagesDashboardPage /></BrokerLiteRoute></PermissionRoute>} />
+          <Route path="reports/velocity-analytics" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_velocity_analytics']}><VelocityAnalyticsPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/historical-velocity" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_velocity_analytics']}><HistoricalVelocityPage /></PermissionRoute></PermissionRoute>} />
+          <Route path="reports/prospecting-scorecard" element={<PermissionRoute permissions={['can_view_reports']}><PermissionRoute permissions={['can_view_prospecting_scorecard']}><ProspectingScorecardPage /></PermissionRoute></PermissionRoute>} />
           <Route path="prospecting" element={<Navigate to="/hunter" replace />} />
-          <Route path="kpi-dashboard" element={<CoachRoute><PermissionRoute roles={['va', 'broker_full']}><KPIDashboardPage /></PermissionRoute></CoachRoute>} />
+          <Route path="kpi-dashboard" element={<PermissionRoute roles={['va', 'broker_full']}><KPIDashboardPage /></PermissionRoute>} />
           <Route path="admin/users" element={<AdminRoute><UserManagementPage /></AdminRoute>} />
           <Route path="admin/package-slides" element={<AdminRoute><PackageSlideSettingsPage /></AdminRoute>} />
           <Route path="admin/quickbooks" element={<AdminRoute><QuickBooksAdminPage /></AdminRoute>} />

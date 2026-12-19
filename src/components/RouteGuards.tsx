@@ -9,7 +9,6 @@ import { RolePermissions } from '../types/permissions';
  * screen a user can't open sends them home instead of rendering an error page.
  */
 export function homePathFor(role: string | null | undefined): string {
-  if (role === 'coach') return '/coach-dashboard';
   if (role === 'va') return '/tasks/queue';
   if (role === 'family_viewer') return '/family';
   return '/mapping';

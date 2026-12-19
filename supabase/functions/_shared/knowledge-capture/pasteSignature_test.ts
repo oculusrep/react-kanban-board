@@ -86,7 +86,7 @@ Deno.test('nothing verifiable → nothing_found', async () => {
   assertEquals((await parsePastedSignature(d, { text: 'Thanks!\nSent from my iPhone' })).body, { result: 'nothing_found' })
 })
 
-Deno.test('the database refusing the internal list (portal/coach) is a 403, never a fill', async () => {
+Deno.test('the database refusing the internal list (portal) is a 403, never a fill', async () => {
   const d = deps({ signature_count: 1, name: 'Dana Webb', details: { phone: '404-555-0199' } }, {
     data: null, error: { message: 'internal users only', code: '42501' },
   })

@@ -91,7 +91,7 @@ Every box below ends up enforced in DB or edge. **Bold** = UI-only today, needs 
 
 | Group | Reports |
 |---|---|
-| Pipeline | Deal Compare, Deal vs Salesforce, Deal Velocity (+ historical), Site Submit Dashboard, Assignments, Prospecting Scorecard, Goal Dashboard, Rob Report (commission figures only with Commission view) |
+| Pipeline | Deal Compare, Deal vs Salesforce, Deal Velocity (+ historical), Site Submit Dashboard, Assignments, Prospecting Scorecard, Goal Dashboard, Rob Report |
 | Financial | Deal Reconciliation, Payment Reconciliation, Mike Is Owed, Unpaid Referral Fees, Arty's Draw |
 | Admin | Property Data Quality, Dropbox Sync Admin |
 
@@ -140,8 +140,8 @@ their real RLS:
 
 ## 5. Later decisions (2026-12-18)
 
-- **Rob Report for the coach:** the coach does NOT get Commission view. The coach sees the Rob Report
-  with commission figures hidden. Enforced in data, not only the UI: the report's view/RPC returns
-  commission columns as null unless the caller holds Commission view.
+- **Coach role removed (2026-12-19):** Rob Powell's login and the `coach` role are gone, so there is
+  no coach case to design for. The earlier "Rob Report for the coach" decision is dropped. The 2025
+  Rob Report stays, admin only.
 - **Team-member picker:** part of the User Management build, admin only. It edits `deal_team_user`
   (admin-only writes are already enforced by its RLS policy).

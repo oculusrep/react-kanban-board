@@ -184,8 +184,9 @@ export default function Navbar() {
   // KPI Dashboard: closed to broker_lite, same rule as its route in App.tsx.
   const canViewKpiDashboard = ['admin', 'va', 'broker_full'].includes(userRole ?? '');
   // Coach Dashboard: closed to broker_lite, same rule as its route in App.tsx.
-  const canViewCoachDashboard = ['admin', 'va', 'broker_full', 'coach'].includes(userRole ?? '');
-  const canViewRobReport2025 = ['admin', 'va', 'broker_full'].includes(userRole ?? '') || hasPermission('can_view_rob_report');
+  const canViewCoachDashboard = ['admin', 'va', 'broker_full'].includes(userRole ?? '');
+  // 2025 Rob Report: admin only (2026-12-19).
+  const canViewRobReport2025 = userRole === 'admin';
   // Same set as public.is_internal_user(); listing_staging RLS enforces it server-side.
   // Feature flags (role defaults + per-user overrides). broker_lite has all three off.
   const canViewReports = userRole === 'admin' || hasPermission('can_view_reports');

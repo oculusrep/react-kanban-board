@@ -26,7 +26,7 @@ DB = os.environ["DATABASE_URL"]
 MIGRATION = sys.argv[1]
 OUT = sys.argv[2]
 
-ROLES = ["admin", "broker_full", "broker_lite", "va", "coach", "portal"]
+ROLES = ["admin", "broker_full", "broker_lite", "va", "portal"]
 INTERNAL = {"admin", "broker_full", "broker_lite", "va"}
 
 # Write probes: a no-op update on a real column. (table, column)
@@ -86,7 +86,6 @@ BEGIN;
 select auth_user_id as uid from public."user" where ovis_role='admin' and auth_user_id is not null limit 1 \\gset admin_
 select auth_user_id as uid from public."user" where ovis_role='broker_full' and auth_user_id is not null limit 1 \\gset broker_full_
 select auth_user_id as uid from public."user" where ovis_role='va' and auth_user_id is not null limit 1 \\gset va_
-select auth_user_id as uid from public."user" where ovis_role='coach' and auth_user_id is not null limit 1 \\gset coach_
 select c.portal_auth_user_id as uid from public.contact c where c.portal_auth_user_id is not null limit 1 \\gset portal_
 -- broker_lite: no such login exists, so borrow the one auth login that has neither
 -- a user row nor a portal contact, and give it a broker_lite user row. Rolled back.

@@ -1,6 +1,6 @@
 /**
- * ovis_role values that the database's is_internal_user() accepts. Coach and
- * portal users are excluded. UI gates use this; the server re-checks.
+ * ovis_role values that the database's is_internal_user() accepts. Portal
+ * users are excluded. UI gates use this; the server re-checks.
  */
 export const INTERNAL_ROLES = ['admin', 'broker_full', 'broker_lite', 'va'];
 

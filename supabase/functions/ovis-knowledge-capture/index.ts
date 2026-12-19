@@ -113,7 +113,7 @@ serve(async (req: Request) => {
   const { data: authData, error: authErr } = await userClient.auth.getUser(bearer);
   if (authErr || !authData?.user) return jsonResponse({ error: 'invalid_jwt' }, 401);
 
-  // Internal users only — company knowledge, not portal or coach content. Called
+  // Internal users only — company knowledge, not portal content. Called
   // on userClient so auth.uid() resolves inside the helper. The UI gate is a
   // convenience; this is the control.
   const { data: isInternal, error: gateErr } = await userClient.rpc('is_internal_user');

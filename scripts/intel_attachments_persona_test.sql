@@ -61,7 +61,6 @@ DECLARE
     ['mike',   'fe6e516f-11e1-4a3b-b914-910d59d9e8df', 'internal'],
     ['arty',   '5d126739-bd85-4e90-8f43-9458b162c3cc', 'internal'],
     ['va',     '20e5f2d4-870e-4cd6-bf9b-6e7c269a2579', 'internal'],
-    ['coach',  'f973bd0d-e84a-4acd-b832-eaea0a95fd0a', 'external'],
     ['portal', 'b5a6918e-0c23-46c1-987b-138d06e25ac0', 'external']];
   i int;
   internal boolean;

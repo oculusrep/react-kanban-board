@@ -24,7 +24,7 @@
  *                    ensure_site_submit_folder: creates the site submit's own folder +
  *                    dropbox_mapping (portal users can't write dropbox_mapping) so a
  *                    flagged client can upload to a site that has no deal yet.
- *   anyone else    — 403 (coach, users with no OVIS or portal record).
+ *   anyone else    — 403 (users with no internal role or portal record).
  *
  * Uploads never pass through this function: it returns a one-time Dropbox
  * temporary upload link and the browser POSTs the bytes straight to it

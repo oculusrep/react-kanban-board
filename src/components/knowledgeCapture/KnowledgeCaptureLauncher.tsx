@@ -729,7 +729,7 @@ export const KnowledgeCaptureLauncher: React.FC = () => {
   }, [capture.messages.length, capture.thinking]);
 
   // Internal users only — the same gate the edge function enforces. Portal and
-  // coach users share this layout, so without it they'd see a button that 403s.
+  // users without an internal role would otherwise see a button that 403s.
   const isInternal = isInternalRole(userRole, isPortalUser);
   // broker_lite can't read Intel (RLS since 20261210070026), so filing would
   // fail on the read-back: don't offer it.

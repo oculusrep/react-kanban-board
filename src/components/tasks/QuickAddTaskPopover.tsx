@@ -37,7 +37,7 @@ const CATEGORIES: { value: TaskCategory; label: string }[] = [
 const DURATION_PRESETS = [15, 30, 45, 60, 90, 120] as const;
 
 // Internal team roles that can be assigned tasks (spec §8.1).
-// Excludes coach, client portal users, and any future external-only role.
+// Excludes client portal users and any future external-only role.
 const ASSIGNABLE_ROLES = new Set(['broker_full', 'va', 'admin']);
 
 // OVIS palette (CLAUDE.md)
