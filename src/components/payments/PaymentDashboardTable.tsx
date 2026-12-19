@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabaseClient';
+import { paymentLockMessage } from '../../lib/paymentLocks';
 import { PaymentDashboardRow } from '../../types/payment-dashboard';
 import BrokerPaymentRow from './BrokerPaymentRow';
 import ReferralFeeRow from './ReferralFeeRow';
@@ -464,7 +465,7 @@ const PaymentDashboardTable: React.FC<PaymentDashboardTableProps> = ({
       setPaymentToDelete(null);
     } catch (error) {
       console.error('Error deleting payment:', error);
-      alert('Failed to delete payment');
+      alert(paymentLockMessage(error) ?? 'Failed to delete payment');
     }
   };
 

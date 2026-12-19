@@ -5,6 +5,9 @@ and `process-arty-commission` deployed; UI merged to `main`. The payout block (m
 tested and **not applied** — apply it after the backfill scan (until then the pay-gate check allows everything).
 SBUX - Winder, GA is scanned and saved (RED). No other deal has been scanned.
 
+**2026-12-19:** pay gate still held (re-tested, works as designed; no deal with unpaid splits is GREEN). Until it is
+applied, the dashboard's "Override and mark paid" button is hidden. Next steps: [DEAL_DOCS_BACKFILL_PLAN.md](DEAL_DOCS_BACKFILL_PLAN.md).
+
 Builds the first half of [CRITICAL_DATES_EXTRACTION_SPEC.md](CRITICAL_DATES_EXTRACTION_SPEC.md) (deal document
 registry, classification, extraction with page + quote, proposals that never move a payment date on their own),
 plus the executed-docs audit and pay gate. Where the two differ, this doc describes what was built.

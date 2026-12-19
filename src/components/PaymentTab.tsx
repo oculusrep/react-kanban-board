@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { paymentLockMessage } from '../lib/paymentLocks';
 import { prepareInsert, prepareUpdate } from '../lib/supabaseHelpers';
 import { Deal, Payment, PaymentSplit, Broker, CommissionSplit, Client } from '../lib/types';
 import { usePaymentCalculations } from '../hooks/usePaymentCalculations';
@@ -313,9 +314,10 @@ const PaymentTab: React.FC<PaymentTabProps> = ({ deal, onDealUpdate }) => {
 
       if (deleteError) {
         console.error('❌ Error deleting old payment splits:', deleteError);
-        if (deleteError.message?.includes('SPLITS_LOCKED')) {
+        const locked = paymentLockMessage(deleteError);
+        if (locked) {
           // Database guard: nothing was deleted. Show its reason as-is.
-          setError(deleteError.message.replace(/^SPLITS_LOCKED:\s*/, ''));
+          setError(locked);
           return;
         }
         throw deleteError;
@@ -468,7 +470,7 @@ const PaymentTab: React.FC<PaymentTabProps> = ({ deal, onDealUpdate }) => {
 
     } catch (err) {
       console.error('Error deleting payment:', err);
-      setError(err instanceof Error ? err.message : 'Failed to delete payment');
+      setError(paymentLockMessage(err) ?? (err instanceof Error ? err.message : 'Failed to delete payment'));
     }
   };
 

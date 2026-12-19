@@ -35,7 +35,9 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
   const { userRole } = useAuth();
   const canMarkPaid = useCanMarkPaid();
   // Deal Docs gate: executed LOI + lease + commission agreement (GREEN) before a split is marked paid.
-  const [docsBlock, setDocsBlock] = useState<{ status: string | null; summary: string } | null>(null);
+  // enforced: the database pay gate (migration 20261201135239) is live. Until it is, the override
+  // function doesn't exist, so "Override and mark paid" is not offered.
+  const [docsBlock, setDocsBlock] = useState<{ status: string | null; summary: string; enforced: boolean } | null>(null);
   const [checkingDocs, setCheckingDocs] = useState(false);
   const [overrideDraft, setOverrideDraft] = useState('');
   // Admin's logged override reason, set when "Override and mark paid" is clicked; consumed by the write.
@@ -146,12 +148,12 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
       try {
         const gate = await payGate(dealId);
         if (!gate.allowed) {
-          setDocsBlock({ status: gate.status, summary: gate.summary });
+          setDocsBlock({ status: gate.status, summary: gate.summary, enforced: gate.enforced });
           return;
         }
       } catch (e) {
         // Could not check: say so and block, rather than pay on an unknown.
-        setDocsBlock({ status: null, summary: `Could not check deal documents: ${(e as Error).message}` });
+        setDocsBlock({ status: null, summary: `Could not check deal documents: ${(e as Error).message}`, enforced: false });
         return;
       } finally {
         setCheckingDocs(false);
@@ -213,7 +215,7 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
     if (error) {
       console.error('Error updating payment split:', error);
       const gate = dealDocsGateReason(error);
-      if (gate) setDocsBlock({ status: null, summary: gate });
+      if (gate) setDocsBlock({ status: null, summary: gate, enforced: true }); // the DB trigger refused it, so the gate is live
       else alert('Failed to update broker payment status');
       // Revert on error
       setLocalPaid(split.paid);
@@ -323,7 +325,7 @@ const BrokerPaymentRow: React.FC<BrokerPaymentRowProps> = ({ split, paymentId, o
                 <div className="text-xs mt-0.5" style={{ color: '#4A6B94' }}>Office rule: executed LOI, lease and commission agreement must all be on file.</div>
               </div>
               <div className="flex gap-2 shrink-0">
-                {userRole === 'admin' && (
+                {userRole === 'admin' && docsBlock.enforced && (
                   <>
                     <input
                       value={overrideDraft}

@@ -1,5 +1,6 @@
 -- Regenerating a deal's payment splits is refused once anything on the deal is paid,
--- received or disbursed. Applies to everyone, admin included.
+-- received or disbursed, and a payment that is received or has anything paid cannot be
+-- deleted. Applies to everyone, admin included.
 --
 -- Regenerating deletes every split on the deal and re-creates them unpaid, which erases
 -- paid history (and, through ON DELETE CASCADE, the split's payment_split_net_payment and
@@ -23,10 +24,15 @@
 --     Also covers the two trigger paths that delete splits: removing a broker from the
 --     deal's commission splits (delete_payment_splits_for_broker) and lowering a deal's
 --     number of payments (auto_update_payment_amounts_on_deal_change).
+--   payment_delete_guard  BEFORE DELETE on payment: refused when the payment is received, its
+--     referral fee is paid, or any of its splits is paid or disbursed. Because deal → payment
+--     is ON DELETE CASCADE, a deal holding such a payment cannot be deleted either.
 --
 -- Undo:
+--   DROP TRIGGER payment_delete_guard ON public.payment;
 --   DROP TRIGGER payment_split_delete_guard ON public.payment_split;
---   DROP FUNCTION public.payment_split_delete_guard(), public.deal_split_regen_blockers(uuid);
+--   DROP FUNCTION public.payment_delete_guard(), public.payment_split_delete_guard(),
+--                 public.deal_split_regen_blockers(uuid), public.payment_split_is_protected(public.payment_split);
 --   and restore regenerate_payment_splits_for_deal without the guard block.
 
 -- ---------------------------------------------------------------------------
@@ -113,7 +119,7 @@ BEGIN
   IF public.payment_split_is_protected(OLD)
      OR COALESCE(v_pay.payment_received, false)
      OR COALESCE(v_pay.referral_fee_paid, false) THEN
-    RAISE EXCEPTION 'SPLITS_LOCKED: Can''t regenerate or remove payment splits on this deal: % Regenerating would erase paid history.',
+    RAISE EXCEPTION 'SPLITS_LOCKED: These payment splits can''t be removed: % Removing them would erase paid history.',
         COALESCE((SELECT string_agg(x, '; ') || '.' FROM jsonb_array_elements_text(public.deal_split_regen_blockers(v_pay.deal_id)) x),
                  'a payment or split is paid, received or disbursed.')
       USING ERRCODE = '23514',
@@ -129,6 +135,46 @@ DROP TRIGGER IF EXISTS payment_split_delete_guard ON public.payment_split;
 CREATE TRIGGER payment_split_delete_guard
   BEFORE DELETE ON public.payment_split
   FOR EACH ROW EXECUTE FUNCTION public.payment_split_delete_guard();
+
+-- ---------------------------------------------------------------------------
+-- Payment delete guard
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.payment_delete_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_reasons text[] := '{}';
+BEGIN
+  IF COALESCE(OLD.payment_received, false) THEN
+    v_reasons := v_reasons || 'it is marked received'::text;
+  END IF;
+  IF COALESCE(OLD.referral_fee_paid, false) THEN
+    v_reasons := v_reasons || 'its referral fee is marked paid'::text;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.payment_split s
+              WHERE s.payment_id = OLD.id AND public.payment_split_is_protected(s)) THEN
+    v_reasons := v_reasons || 'a broker split on it is paid or disbursed'::text;
+  END IF;
+
+  IF array_length(v_reasons, 1) > 0 THEN
+    RAISE EXCEPTION 'PAYMENT_LOCKED: Payment % can''t be deleted: %. Deleting it would erase paid history.',
+        COALESCE(OLD.payment_sequence::text, OLD.id::text), array_to_string(v_reasons, '; ')
+      USING ERRCODE = '23514',
+            HINT = 'Archive or edit it instead, or have an admin unmark the paid items first.';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.payment_delete_guard() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS payment_delete_guard ON public.payment;
+CREATE TRIGGER payment_delete_guard
+  BEFORE DELETE ON public.payment
+  FOR EACH ROW EXECUTE FUNCTION public.payment_delete_guard();
 
 -- ---------------------------------------------------------------------------
 -- regenerate_payment_splits_for_deal: live definition + guard

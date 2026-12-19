@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { paymentLockMessage } from '../lib/paymentLocks';
 import { Deal, Payment, PaymentSplit, Broker, CommissionSplit, Client } from '../lib/types';
 
 // Enhanced Payment type with joined property data
@@ -306,7 +307,7 @@ export const usePaymentData = (dealId: string): PaymentDataResult => {
 
     } catch (err) {
       console.error('Error deleting payment:', err);
-      setError(err instanceof Error ? err.message : 'Failed to delete payment');
+      setError(paymentLockMessage(err) ?? (err instanceof Error ? err.message : 'Failed to delete payment'));
       throw err;
     }
   }, []);

@@ -8,6 +8,7 @@
 // window" shell is the next step - see docs/DEAL_UI_CONSOLIDATION_PROPOSAL.md.
 import { useEffect, useState, useRef } from "react";
 import { supabase } from "../../lib/supabaseClient";
+import { paymentLockMessage } from '../../lib/paymentLocks';
 import DealDetailsForm from "../DealDetailsForm";
 import CommissionTab from '../CommissionTab';
 import PaymentTab from '../PaymentTab';
@@ -522,7 +523,7 @@ export function DealWorkspace({
       }, 1000);
     } catch (error) {
       console.error('Error deleting deal:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      const errorMessage = paymentLockMessage(error) ?? (error instanceof Error ? error.message : 'Unknown error');
       showToast(`Error deleting deal: ${errorMessage}`, { type: 'error' });
     }
   };
